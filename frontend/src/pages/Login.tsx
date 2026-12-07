@@ -4,7 +4,7 @@ import logoUrl from "../assets/brand/samity-khata-logo.svg";
 import markWhiteUrl from "../assets/brand/samity-khata-mark-white.svg";
 import { Icon } from "../components/Icon";
 import { Alert } from "../components/ui";
-import { homeFor, useAuth } from "../lib/auth";
+import { homeFor, safeFrom, useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { ApiError } from "../lib/api";
 
@@ -60,7 +60,7 @@ export function LangPills() {
 }
 
 export function Login() {
-  const { user, login } = useAuth();
+  const { user, login, expired } = useAuth();
   const { t } = useI18n();
   const nav = useNavigate();
   const loc = useLocation();
@@ -69,7 +69,6 @@ export function Login() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [showPw, setShowPw] = useState(false);
-  const [showHelp, setShowHelp] = useState(false);
 
   if (user) return <Navigate to={homeFor(user.role)} replace />;
 
@@ -77,18 +76,20 @@ export function Login() {
     e.preventDefault();
     // The API rejects a malformed email with 422 before checking the password; catch it here first.
     if (!EMAIL_RE.test(email.trim())) {
-      setError("Enter your full email address, for example secretary@example.com");
+      setError(t("Enter your full email address, for example secretary@example.com"));
       return;
     }
     setBusy(true);
     setError(null);
     try {
       const me = await login(email.trim(), password);
-      const from = (loc.state as { from?: string } | null)?.from;
+      // Go back to the page that asked for a login, but only inside this app.
+      const from = safeFrom((loc.state as { from?: unknown } | null)?.from);
       nav(from && me.role !== "customer" ? from : homeFor(me.role), { replace: true });
     } catch (err) {
-      if (err instanceof ApiError && err.status === 422) setError("Enter your full email address, for example secretary@example.com");
-      else setError(err instanceof ApiError ? err.message : "Could not sign in");
+      if (err instanceof ApiError && err.status === 422) setError(t("Enter your full email address, for example secretary@example.com"));
+      else if (err instanceof ApiError && err.status === 401) setError(t("Incorrect email or password"));
+      else setError(err instanceof ApiError ? err.message : t("Could not sign in"));
     } finally {
       setBusy(false);
     }
@@ -106,9 +107,12 @@ export function Login() {
           <div>
             <h2 className="auth-h" style={{ fontSize: 28, marginBottom: 6 }}>{t("Sign in")}</h2>
             <p className="mut auth-sub" style={{ margin: 0 }}>
-              Secretary, collector or member: one login for everyone.
+              {t("Secretary, collector or member: one login for everyone.")}
             </p>
           </div>
+          {(expired || (loc.state as { expired?: boolean } | null)?.expired) && !error && (
+            <Alert kind="warn">{t("Your session has expired. Please sign in again.")}</Alert>
+          )}
           {error && <Alert>{error}</Alert>}
           <div>
             <label className="lbl" htmlFor="em">
@@ -121,9 +125,9 @@ export function Login() {
               <label className="lbl" htmlFor="pw">
                 {t("Password")}
               </label>
-              <button type="button" className="linkbtn" style={{ padding: 0 }} aria-expanded={showHelp} onClick={() => setShowHelp((s) => !s)}>
+              <Link to="/forgot-password" className="linkbtn" style={{ padding: 0 }}>
                 {t("Forgot password?")}
-              </button>
+              </Link>
             </div>
             <div className="pw-wrap">
               <input
@@ -135,21 +139,16 @@ export function Login() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
               />
-              <button type="button" className="pw-toggle" onClick={() => setShowPw((s) => !s)} aria-label={showPw ? "Hide password" : "Show password"} aria-pressed={showPw}>
+              <button type="button" className="pw-toggle" onClick={() => setShowPw((s) => !s)} aria-label={showPw ? t("Hide password") : t("Show password")} aria-pressed={showPw}>
                 <Icon name={showPw ? "eyeOff" : "eye"} size={18} />
               </button>
             </div>
-            {showHelp && (
-              <div className="hint" role="note">
-                {t("Ask your samity secretary to reset your password.")}
-              </div>
-            )}
           </div>
           <button className="btn pri lg" type="submit" disabled={busy || !email || !password}>
             {busy ? <><span className="spinner" style={{ width: 16, height: 16, margin: 0, borderColor: "rgba(255,255,255,.35)", borderTopColor: "#fff" }} /> {t("Signing in…")}</> : t("Sign in")}
           </button>
           <p className="auth-more">
-            <Link to="/pricing">See plans and pricing</Link>
+            <Link to="/pricing">{t("See plans and pricing")}</Link>
           </p>
           <LangPills />
         </form>

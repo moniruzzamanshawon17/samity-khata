@@ -74,3 +74,8 @@ $RECYCLE.BIN/
 .DS_Store
 ._*
 
+
+# Playwright
+frontend/test-results/
+frontend/playwright-report/
+frontend/blob-report/

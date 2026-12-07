@@ -11,7 +11,7 @@ import { useAsync } from "../lib/useAsync";
 /** Chunks start with their #### heading, e.g. "3.2 Late deposit fine". */
 function splitHeading(text: string): { head: string; body: string } {
   const lines = text.trim().split("\n");
-  const first = lines[0].replace(/^#+\s*/, "");
+  const first = (lines[0] ?? "").replace(/^#+\s*/, "");
   if (lines.length > 1 && first.length < 90) return { head: first, body: lines.slice(1).join("\n").trim() };
   return { head: "", body: text.trim() };
 }

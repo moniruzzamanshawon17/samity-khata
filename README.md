@@ -1,5 +1,7 @@
 # Samity Khata · সমিতি খাতা
 
+[![CI](https://github.com/moniruzzamanshawon17/samity-khata/actions/workflows/ci.yml/badge.svg)](https://github.com/moniruzzamanshawon17/samity-khata/actions/workflows/ci.yml)
+
 **The digital khata for savings and credit samitis in Bangladesh.**
 
 Samity Khata replaces the paper ledger of a savings and credit *samity* (cooperative). It keeps the
@@ -11,7 +13,7 @@ balances and rules in **Bangla or English**, through a chat assistant and an MCP
 |---|---|
 | **Live API (Swagger)** | [API Documentation](https://samity-khata.onrender.com/docs) |
 | **Live Website** | [Samity Khata](https://samity-khata-app.onrender.com) |
-| **Video Walkthrough** | [YOUR GOOGLE DRIVE LINK] |
+| **Video Walkthrough** | _TODO: add the Google Drive link_ |
 | **Source Code** | [GitHub Repository](https://github.com/moniruzzamanshawon17/samity-khata) |
 
 ---
@@ -77,6 +79,19 @@ bylaw, and lets each member see their own account.
 - **MCP server.** The same tools plus resources and prompts, over streamable HTTP (`/mcp`) and stdio.
 - **Web app.** A responsive React frontend for secretaries and collectors, and a mobile-first
   member app, in English and Bangla (including Bangla digits, dates and taka).
+- **Multi-samity SaaS.** Each samity's data is isolated: an admin or collector only ever sees
+  their own samity (other samities' records are 404). A platform superadmin onboards samities.
+- **Production-grade auth.** 15-minute access tokens kept in memory, a rotating refresh token in
+  an httpOnly cookie (a replayed token revokes the whole login), password reset by email, disabled
+  accounts locked out at once, and rate limits on login, sign-up and the assistant.
+- **Works on a patchy connection.** The collector screen is an installable PWA; a deposit made
+  offline is queued on the phone and sent when the network returns. Every money entry carries an
+  `Idempotency-Key`, so a double tap or a retry can never record the money twice.
+- **Paperwork and payments.** Monthly khata and member statements in Excel, printable Bangla
+  statements, Excel import of an existing register (with a dry run), Bangla SMS reminders for
+  due and overdue instalments, and instalment payment with bKash.
+- **Audit trail and operations.** Who changed what (before/after) for every non-ledger edit, JSON
+  logs with a request id on every line, `/health/ready`, backups and a runbook.
 
 ## Business model
 
@@ -145,6 +160,12 @@ docker compose up -d --build                  # db, embedding model, API (runs m
 docker compose exec api python -m scripts.seed   # demo samity, members, loans, and both bylaws
 ```
 
+After pulling changes that add Python dependencies, rebuild with
+`docker compose up -d --build --renew-anon-volumes`. The API container keeps its virtualenv in an
+anonymous volume, and a plain `--build` reuses the old one (the API then fails with
+`ModuleNotFoundError`).
+
+
 To generate a JWT secret, run `python -c "import secrets; print(secrets.token_hex(32))"`.
 
 | Service | URL |
@@ -185,11 +206,16 @@ It creates the samity "Shapla Sanchay O Rindan Samabay Samity Ltd" with:
 - **3 loans:** #1 Rahima, repaid on time · #2 Karim, **overdue** · #3 Salma, fully repaid and **closed**.
 - **The English and Bangla bylaws**, ingested for RAG.
 
+It also creates a second samity, **Padma Mohila Unnayan Samity**, with three members, to show that
+samities can't see each other's data.
+
 Every login uses the password `samity-demo-123`:
 
 | Role | Email | Can |
 |---|---|---|
-| admin (secretary) | `secretary@example.com` | everything, including withdrawals, reversals and loans |
+| superadmin (platform) | `platform@example.com` | every samity; creates samities and their admins; sets plans |
+| admin (secretary) | `secretary@example.com` | everything in Shapla, including withdrawals, reversals, loans, users, reports |
+| admin (secretary) | `padma.secretary@example.com` | the same, but only in Padma |
 | staff (collector) | `collector@example.com` | read everything, record deposits and repayments |
 | customer | `rahima@example.com` | own member #1, loan #1 |
 | customer | `karim@example.com` | own member #2, loan #2 |
@@ -199,8 +225,10 @@ More admin or staff accounts are created from the command line (public sign-up a
 customer):
 
 ```bash
-docker compose exec api python -m scripts.create_user --name "Nasrin Akter" --email nasrin@example.com --role staff
+docker compose exec api python -m scripts.create_user --name "Nasrin Akter" --email nasrin@example.com --role staff --samity 1
 ```
+
+A secretary can also add collectors on the **Users** page (`POST /api/v1/users`).
 
 To start over, run `docker compose down -v` (**this deletes all data**), then `docker compose up -d`
 and seed again.
@@ -473,23 +501,33 @@ npm run preview    # serve the production build with the same API proxy
 
 ## Tests
 
+Every push runs the CI workflow (`.github/workflows/ci.yml`): ruff, mypy and pytest against a real
+pgvector Postgres for the backend, and eslint, a Bangla-coverage check, `tsc`, vitest and a
+production build for the frontend.
+
 ```bash
+# Backend: 122 tests (unit + API). Needs the db container.
 cd backend
 docker compose up -d db
-uv run pytest
+uv run ruff check . && uv run mypy app
+REQUIRE_DB=1 uv run pytest        # REQUIRE_DB=1 fails instead of skipping if Postgres is down
+
+# Frontend: 47 unit/component tests, plus 8 browser tests (desktop and phone)
+cd frontend
+npm run lint && npm run typecheck && npm test
+npm run i18n:check                # lists any screen text without Bangla
+npx playwright install chromium   # once
+npm run e2e                       # needs `docker compose up -d db embedding`
 ```
 
-The backend has 73 tests in two groups:
-
-- **Unit tests** cover the bylaw rules, the loan ledger, the Gemini tool loop and the MCP wiring.
-  They need no database.
-- **API tests** (`tests/api/`) call every route in-process against a separate database,
-  `samity_khata_test`, which the tests create, migrate and empty before each test. They check the
-  status codes (201/204/401/403/404/409/422/503) and the bylaw rules behind them. Embeddings and
-  the chat model are replaced with fakes, so only the `db` container is needed. If Postgres isn't
-  reachable, they are skipped.
-
-The frontend is type-checked with `npm run build` (or `npm run typecheck`).
+- **Backend API tests** (`tests/api/`) call every route in-process against a separate database,
+  `samity_khata_test`. They cover status codes, the bylaw rules, tenant isolation (every route and
+  the chat tools), refresh-token rotation and reuse detection, password reset, rate limits, the
+  audit trail, idempotent money entries, reports, the import, reminders and payments.
+- **Browser tests** (`frontend/e2e/`) run the real app against a throwaway database
+  (`samity_khata_e2e`, recreated and seeded by `scripts/e2e_reset.py`, which refuses any other
+  name). They check that a double tap saves once, that an offline deposit syncs, the server-side
+  loan preview, tenant isolation, session restore and logout, and the bKash payment flow.
 
 ## Deployment
 
@@ -538,12 +576,20 @@ The live Swagger UI is then at `https://<your-service>.onrender.com/docs`.
 
 - **Fines** (Clauses 3.2 and 5.2) are calculated and shown as guidance but not posted to the ledger.
 - **Guarantors** (Clause 4.1d) and **shares** (the 40× share part of Clause 4.2) are not recorded yet.
-- **One samity per deployment in practice.** Several samities can be stored, but users are not yet
-  scoped to a samity, and loans and transactions can't be filtered by samity.
+- **bKash is not verified live.** The tokenized-checkout client follows bKash's documented flow,
+  (v2 API, cached grant token) but needs merchant sandbox credentials from bKash to test. The demo
+  uses `PAYMENT_PROVIDER=fake`: a clearly labelled test checkout page (wallet `01712345678`, code
+  `123456`, PIN `12121`; wallet `01700000000` fails, Cancel cancels). Nagad would be a second
+  `PaymentProvider`.
+- **Rate limits are per instance** (in memory). With more than one API instance, move the counters
+  to Redis (`app/core/ratelimit.py`).
+- **SMS uses a generic HTTP gateway**; field names may need adjusting for a specific Bangladeshi
+  provider (`app/integrations/notify/sms_http.py`).
 - **No streaming endpoint yet.** The frontend is ready for `/chat/stream` and falls back to `/chat`.
-- **No summary endpoint.** The dashboard adds up the list endpoints in the browser, which is fine
-  for samities of a few hundred members.
 - The free Gemini tier allows only a few questions a day, because each answer can use several model calls.
+
+See `backend/docs/RUNBOOK.md` for deploying, backups and restore drills, rotating secrets and
+handling incidents.
 
 ## Project layout
 

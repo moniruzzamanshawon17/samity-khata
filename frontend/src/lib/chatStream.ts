@@ -1,4 +1,4 @@
-import { ApiError, apiErrorFrom, apiUrl, authHeaders } from "./api";
+import { ApiError, apiErrorFrom, apiUrl, freshAuthHeaders } from "./api";
 import type { ChatResponse, ChatTurn, ToolUse } from "./types";
 
 /*
@@ -30,7 +30,7 @@ export async function streamChat(body: { message: string; history: ChatTurn[] },
 
   const res = await fetch(apiUrl("/chat/stream"), {
     method: "POST",
-    headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...authHeaders() },
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream", ...(await freshAuthHeaders()) },
     body: JSON.stringify(body),
     signal: h.signal,
   }).catch((e) => {

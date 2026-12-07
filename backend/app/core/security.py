@@ -1,3 +1,5 @@
+import hashlib
+import secrets
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -42,3 +44,13 @@ def decode_access_token(token: str) -> dict[str, Any]:
         algorithms=[JWT_ALGORITHM],
         options={"require": ["sub", "exp"]},
     )
+
+def new_opaque_token() -> str:
+    """A random, URL-safe secret for refresh cookies and reset links (256 bits)."""
+    return secrets.token_urlsafe(32)
+
+
+def token_digest(token: str) -> str:
+    """What the database stores instead of the token itself: a leaked table
+    can't be used to log in. SHA-256 is enough because the token is random."""
+    return hashlib.sha256(token.encode()).hexdigest()

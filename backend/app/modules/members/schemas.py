@@ -67,3 +67,22 @@ class MemberRead(BaseModel):
     status: MemberStatus
     created_at: datetime
     updated_at: datetime
+    summary: "MemberSummary | None" = Field(
+        default=None, description="Only with ?include=summary: savings, deposits due and open loan"
+    )
+
+class OpenLoanBrief(BaseModel):
+    id: int
+    status: str
+    principal_outstanding_paisa: int
+    due_now_paisa: int
+
+
+class MemberSummary(BaseModel):
+    savings_balance_paisa: int
+    unpaid_deposits: int
+    bylaw_status: str
+    open_loan: OpenLoanBrief | None
+
+
+MemberRead.model_rebuild()

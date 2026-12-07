@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, Query, UploadFile, status
 from app.db.session import SessionDep
 from app.integrations.embeddings import EmbeddingClient, get_embedding_client
 from app.modules.auth.dependencies import AdminUser, CurrentUser
+from app.modules.auth.scope import narrow, samity_scope
 from app.modules.bylaws.models import BylawDocument
 from app.modules.bylaws.repositories import BylawRepository
 from app.modules.bylaws.schemas import (
@@ -56,14 +57,16 @@ async def ingest_bylaw(
         data=data,
         filename=filename,
         title=title,
-        samity_id=samity_id,
+        # An admin's upload always belongs to their own samity; only the
+        # superadmin can add shared documents (no samity_id).
+        samity_id=narrow(user, samity_id),
         uploaded_by=user.id,
     )
 
 
 @router.get("", response_model=list[BylawDocumentRead])
-async def list_bylaw_documents(_: CurrentUser, service: BylawServiceDep) -> list[BylawDocument]:
-    return await service.list_documents()
+async def list_bylaw_documents(user: CurrentUser, service: BylawServiceDep) -> list[BylawDocument]:
+    return await service.list_documents(samity_scope(user))
 
 
 @router.get(
@@ -72,10 +75,10 @@ async def list_bylaw_documents(_: CurrentUser, service: BylawServiceDep) -> list
     responses={503: {"description": "Embedding service unavailable"}},
 )
 async def search_bylaws(
-    _: CurrentUser,
+    user: CurrentUser,
     service: BylawServiceDep,
     q: str = Query(..., min_length=2, max_length=500, description="A question, in Bangla or English"),
     samity_id: int | None = Query(None, gt=0, description="Only search this samity's bylaws"),
     limit: int = Query(5, ge=1, le=20),
 ) -> BylawSearchResult:
-    return await service.search(q, limit=limit, samity_id=samity_id)
+    return await service.search(q, limit=limit, samity_id=narrow(user, samity_id))

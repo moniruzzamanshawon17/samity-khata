@@ -49,6 +49,9 @@ export function pageMeta(path: string): PageMeta {
   if (p === "/bylaws") return { title: "Bylaws" };
   if (p === "/assistant") return { title: "Assistant" };
   if (p === "/settings") return { title: "Settings" };
+  if (p === "/reports") return { title: "Reports" };
+  if (p === "/users") return { title: "Users" };
+  if (p === "/audit") return { title: "Audit log" };
   if (p === "/me") return { title: "Home" };
   if (p === "/me/loan") return { title: "My loan" };
   if (p === "/me/history") return { title: "History" };
@@ -186,9 +189,24 @@ export function UserMenu({
 
 // ---------- Overdue loans bell (secretary / collector) ----------
 
-async function loadOverdue() {
-  const [loans, members] = await Promise.all([fetchAll<Loan>("/loans", { status: "overdue" }), memberMap()]);
-  return loans.map((l) => ({ loan: l, member: members.get(l.member_id) ?? null }));
+type OverdueRow = { loan: Loan; member: Member | null };
+const OVERDUE_TTL_MS = 60_000;
+let overdueCache: { at: number; p: Promise<OverdueRow[]> } | null = null;
+
+/** Overdue loans, cached for a minute so moving between screens doesn't refetch every time. */
+function loadOverdue(): Promise<OverdueRow[]> {
+  if (!overdueCache || Date.now() - overdueCache.at > OVERDUE_TTL_MS) {
+    const p = Promise.all([fetchAll<Loan>("/loans", { status: "overdue" }), memberMap()]).then(([loans, members]) =>
+      loans.map((l) => ({ loan: l, member: members.get(l.member_id) ?? null })),
+    );
+    overdueCache = { at: Date.now(), p: p.catch((e) => ((overdueCache = null), Promise.reject(e))) };
+  }
+  return overdueCache.p;
+}
+
+/** Call after recording a repayment, so the bell updates on the next screen. */
+export function forgetOverdue() {
+  overdueCache = null;
 }
 
 export function OverdueBell({ compact }: { compact?: boolean }) {
@@ -249,7 +267,7 @@ export function OverdueBell({ compact }: { compact?: boolean }) {
 
 // ---------- Quick member search (Ctrl+K) ----------
 
-export function QuickSearch({ autoFocus }: { autoFocus?: boolean } = {}) {
+export function QuickSearch({ focusOnMount }: { focusOnMount?: boolean } = {}) {
   const nav = useNavigate();
   const [q, setQ] = useState("");
   const [open, setOpen] = useState(false);
@@ -259,8 +277,8 @@ export function QuickSearch({ autoFocus }: { autoFocus?: boolean } = {}) {
   const members = useAsync(loadMembers, []);
 
   useEffect(() => {
-    if (autoFocus) inputRef.current?.focus();
-  }, [autoFocus]);
+    if (focusOnMount) inputRef.current?.focus();
+  }, [focusOnMount]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

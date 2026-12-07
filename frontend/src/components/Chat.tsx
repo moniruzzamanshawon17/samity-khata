@@ -64,7 +64,7 @@ function LookedUp({ tools, label }: { tools?: ToolUse[]; label: string }) {
 function load(key: string): ChatMessage[] {
   try {
     const saved = JSON.parse(sessionStorage.getItem(key) ?? "[]") as ChatMessage[];
-    if (saved.length && saved[saved.length - 1].role === "user") {
+    if (saved.at(-1)?.role === "user") {
       saved.push({ role: "assistant", content: "This question didn't get an answer — the page was reloaded while the assistant was working.", error: true });
     }
     return saved;
@@ -79,7 +79,7 @@ function historyOf(messages: ChatMessage[]): ChatTurn[] {
   for (let i = 0; i < messages.length - 1; i++) {
     const q = messages[i];
     const a = messages[i + 1];
-    if (q.role === "user" && a.role === "assistant" && !a.error) {
+    if (q?.role === "user" && a?.role === "assistant" && !a.error) {
       turns.push({ role: "user", content: q.content.slice(0, 4000) }, { role: "assistant", content: a.content.slice(0, 4000) });
       i++;
     }
@@ -174,7 +174,7 @@ export function Chat({
     const msg = message.trim();
     if (!msg || busy) return;
     // A retry replaces the failed question + error instead of piling up.
-    const base = retry && messages.length >= 2 && messages[messages.length - 1].error ? messages.slice(0, -2) : messages;
+    const base = retry && messages.length >= 2 && messages.at(-1)?.error ? messages.slice(0, -2) : messages;
     const history = historyOf(base);
     setMessages([...base, { role: "user", content: msg }]);
     setText("");
@@ -257,7 +257,7 @@ export function Chat({
   const lastTool = live?.tools[live.tools.length - 1];
   const stage = lastTool
     ? `${t(TOOL_WORDS[lastTool.name] ?? "Looking things up")}…`
-    : t(STAGES[Math.min(STAGES.length - 1, Math.floor(elapsed / 6))]);
+    : t(STAGES[Math.min(STAGES.length - 1, Math.floor(elapsed / 6))] ?? "Thinking");
   const streaming = !!live?.text;
 
   return (

@@ -1,9 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { Alert, Loading, Modal } from "../components/ui";
+import { Alert, ErrorState, Loading, Modal } from "../components/ui";
 import { api, ApiError, errorText } from "../lib/api";
 import { invalidate, loadMembers, loadSamities } from "../lib/data";
-import { todayIso } from "../lib/format";
+import { isBdMobile, todayIso } from "../lib/format";
 import type { Member, MemberInput, MemberStatus, Samity } from "../lib/types";
 
 interface FormState {
@@ -36,16 +36,21 @@ export function MemberForm() {
   const [busy, setBusy] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [touched, setTouched] = useState(false);
 
   useEffect(() => {
+    let cancelled = false; // a later run (or leaving the page) makes this one's results stale
     (async () => {
       try {
         const [ss, members] = await Promise.all([loadSamities(), loadMembers()]);
+        if (cancelled) return;
         setSamities(ss);
         const next = nextMemberNo(members);
         setSuggested(next);
         if (editing) {
           const m = await api.get<Member>(`/members/${id}`);
+          if (cancelled) return;
           setOriginal(m);
           setF({
             samity_id: String(m.samity_id),
@@ -60,17 +65,27 @@ export function MemberForm() {
           setF({ samity_id: String(ss[0]?.id ?? ""), member_no: next, name: "", phone: "", user_id: "", joined_on: todayIso(), status: "active" });
         }
       } catch (e) {
-        setError(errorText(e));
+        if (!cancelled) setError(errorText(e));
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [editing, id]);
 
-  if (error && !f) return <Alert>{error}</Alert>;
+  if (error && !f) return <ErrorState error={error} onRetry={() => window.location.reload()} />;
   if (!f) return <Loading />;
   const set = (k: keyof FormState) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value } as FormState);
 
+  // Checked here so mistakes show next to the field before anything is sent.
+  const phoneErr = f.phone.trim() && !isBdMobile(f.phone) ? "Enter an 11-digit mobile number like 01712345678" : null;
+  const userIdErr = f.user_id.trim() && !/^[1-9]\d*$/.test(f.user_id.trim()) ? "The login id is a whole number, like 3" : null;
+  const invalid = !!phoneErr || !!userIdErr || !f.name.trim() || !f.phone.trim() || !f.member_no.trim();
+
   async function submit(e: FormEvent) {
     e.preventDefault();
+    setTouched(true);
+    if (invalid || busy) return;
     setBusy(true);
     setError(null);
     setFieldErr(null);
@@ -107,6 +122,8 @@ export function MemberForm() {
   }
 
   async function doDelete() {
+    if (deleting) return;
+    setDeleting(true);
     setDeleteError(null);
     try {
       await api.del(`/members/${id}`);
@@ -115,6 +132,8 @@ export function MemberForm() {
     } catch (err) {
       setConfirmDelete(false);
       setDeleteError(errorText(err));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -136,9 +155,12 @@ export function MemberForm() {
           <div className="fgrid">
             <div>
               <label className="lbl" htmlFor="no">Member number</label>
-              <input className={`inp${fieldErr ? " err" : ""}`} id="no" required maxLength={20} value={f.member_no} onChange={set("member_no")} />
+              <input
+                className={`inp${fieldErr ? " err" : ""}`} id="no" required maxLength={20} value={f.member_no} onChange={set("member_no")}
+                aria-invalid={!!fieldErr} aria-describedby={fieldErr ? "no-err" : undefined}
+              />
               {fieldErr ? (
-                <div className="emsg">
+                <div className="emsg" id="no-err">
                   {fieldErr}
                   {!editing && suggested ? ` Next free: ${suggested}` : ""}
                 </div>
@@ -158,8 +180,11 @@ export function MemberForm() {
             </div>
             <div>
               <label className="lbl" htmlFor="ph">Phone</label>
-              <input className="inp" id="ph" required inputMode="tel" value={f.phone} onChange={set("phone")} placeholder="01712345678" />
-              <div className="hint">11-digit Bangladeshi mobile number</div>
+              <input
+                className={`inp${phoneErr ? " err" : ""}`} id="ph" required inputMode="tel" value={f.phone} onChange={set("phone")}
+                placeholder="01712345678" aria-invalid={!!phoneErr} aria-describedby="ph-hint"
+              />
+              <div className={phoneErr ? "emsg" : "hint"} id="ph-hint">{phoneErr ?? "11-digit Bangladeshi mobile number"}</div>
             </div>
             <div>
               <label className="lbl" htmlFor="jd">Joined on</label>
@@ -168,8 +193,13 @@ export function MemberForm() {
             </div>
             <div>
               <label className="lbl" htmlFor="us">Linked login user ID (optional)</label>
-              <input className="inp" id="us" inputMode="numeric" value={f.user_id} onChange={set("user_id")} placeholder="e.g. 3" />
-              <div className="hint">The member's account id, so they can see their own records.</div>
+              <input
+                className={`inp${userIdErr ? " err" : ""}`} id="us" inputMode="numeric" value={f.user_id} onChange={set("user_id")}
+                placeholder="e.g. 3" aria-invalid={!!userIdErr} aria-describedby="us-hint"
+              />
+              <div className={userIdErr ? "emsg" : "hint"} id="us-hint">
+                {userIdErr ?? "The member's account id, so they can see their own records."}
+              </div>
             </div>
           </div>
           <div>
@@ -184,7 +214,8 @@ export function MemberForm() {
           </div>
           <div className="form-foot">
             <Link className="btn" to={editing ? `/members/${id}` : "/members"}>Cancel</Link>
-            <button className="btn pri" type="submit" disabled={busy || !f.name.trim() || !f.phone.trim() || !f.member_no.trim()}>
+            {touched && invalid && <span className="emsg" role="alert">Fix the highlighted fields first.</span>}
+            <button className="btn pri" type="submit" disabled={busy || invalid}>
               {busy ? "Saving…" : "Save member"}
             </button>
           </div>
@@ -213,7 +244,9 @@ export function MemberForm() {
           footer={
             <>
               <button className="btn" type="button" onClick={() => setConfirmDelete(false)}>Keep</button>
-              <button className="btn danger" type="button" onClick={doDelete}>Delete</button>
+              <button className="btn danger" type="button" onClick={doDelete} disabled={deleting}>
+                {deleting ? "Deleting…" : "Delete"}
+              </button>
             </>
           }
         >

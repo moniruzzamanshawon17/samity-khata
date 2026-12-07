@@ -12,6 +12,8 @@ from app.core.exceptions import (
     UnprocessableError,
 )
 from app.integrations.embeddings import EmbeddingClient, EmbeddingError
+from app.modules.audit.services import audit
+from app.modules.auth.scope import NO_SAMITY
 from app.modules.bylaws.chunker import chunk_bylaw
 from app.modules.bylaws.models import BylawChunk, BylawDocument
 from app.modules.bylaws.repositories import BylawRepository
@@ -78,12 +80,12 @@ class BylawService:
 
         try:
             document, replaced = await self._store(
-                title, filename, uploaded_by, texts, vectors, languages
+                title, samity_id, filename, uploaded_by, texts, vectors, languages
             )
             if samity_id is not None:
-                document.samity_id = samity_id
                 samity = await self.samities.get(samity_id)
-                samity.bylaw_document_id = document.id
+                if samity is not None:  # checked before embedding
+                    samity.bylaw_document_id = document.id
             await self.session.commit()
         except IntegrityError:
             await self.session.rollback()
@@ -94,6 +96,10 @@ class BylawService:
             await self.session.rollback()
             raise
         await self.session.refresh(document)
+        # Committed by the request's session at the end (the document is already saved).
+        audit(self.session, actor_id=uploaded_by, samity_id=document.samity_id, entity="bylaw",
+              entity_id=document.id, action="replace" if replaced else "create",
+              after={"title": document.title, "filename": document.filename, "chunks": document.chunk_count})
 
         return IngestResult(
             **BylawDocumentRead.model_validate(document).model_dump(),
@@ -101,8 +107,8 @@ class BylawService:
             languages=dict(Counter(languages)),
         )
 
-    async def list_documents(self) -> list[BylawDocument]:
-        return list(await self.repo.list_documents())
+    async def list_documents(self, samity_id: int | None = None) -> list[BylawDocument]:
+        return list(await self.repo.list_documents(samity_id))
 
     async def search(
         self, query: str, *, limit: int = 5, samity_id: int | None = None
@@ -111,11 +117,19 @@ class BylawService:
         search endpoint and, later, by the chat assistant's tool."""
         threshold = get_settings().RAG_SIMILARITY_THRESHOLD
         document_ids = None
-        if samity_id is not None:
+        if samity_id == NO_SAMITY:
+            # A customer not yet linked to a member: only the shared bylaws.
+            document_ids = await self.repo.shared_document_ids()
+            if not document_ids:
+                return BylawSearchResult(query=query, threshold=threshold, hits=[])
+        elif samity_id is not None:
             samity = await self.samities.get(samity_id)
             if samity is None:
                 raise NotFoundError("Samity not found")
-            document_ids = await self.repo.document_ids_for_samity(samity)
+            # A samity without its own bylaws falls back to the shared template ones.
+            document_ids = await self.repo.document_ids_for_samity(
+                samity
+            ) or await self.repo.shared_document_ids()
             if not document_ids:
                 return BylawSearchResult(query=query, threshold=threshold, hits=[])
 
@@ -163,6 +177,7 @@ class BylawService:
     async def _store(
         self,
         title: str,
+        samity_id: int | None,
         filename: str,
         uploaded_by: int | None,
         texts: list[str],
@@ -170,11 +185,11 @@ class BylawService:
         languages: list[str],
     ) -> tuple[BylawDocument, bool]:
         """Create the document, or replace an existing one's chunks. Not committed."""
-        document = await self.repo.get_by_title_for_update(title)
+        document = await self.repo.get_by_title_for_update(title, samity_id)
         replaced = document is not None
         if document is None:
             document = BylawDocument(
-                title=title, filename=filename, uploaded_by=uploaded_by, chunk_count=0
+                title=title, samity_id=samity_id, filename=filename, uploaded_by=uploaded_by, chunk_count=0
             )
             self.session.add(document)
             await self.session.flush()

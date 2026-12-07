@@ -9,6 +9,7 @@ from sqlalchemy import (
     ForeignKey,
     Index,
     String,
+    UniqueConstraint,
     func,
 )
 from sqlalchemy.orm import Mapped, mapped_column
@@ -44,6 +45,9 @@ class Transaction(Base):
             name="ck_transactions_loan_link",
         ),
         Index("ix_transactions_member_id_occurred_on", "member_id", "occurred_on"),
+        UniqueConstraint(
+            "recorded_by", "idempotency_key", name="uq_transactions_recorded_by_idempotency_key"
+        ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -58,6 +62,8 @@ class Transaction(Base):
     reverses_id: Mapped[int | None] = mapped_column(
         ForeignKey("transactions.id", ondelete="RESTRICT"), unique=True
     )
+    # Set by the client (Idempotency-Key header) so retries don't double-post.
+    idempotency_key: Mapped[str | None] = mapped_column(String(100))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

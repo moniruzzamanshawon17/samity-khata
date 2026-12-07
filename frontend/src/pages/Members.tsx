@@ -1,18 +1,20 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
-import { Alert, Chip, Empty, Loading, PageHead, Pager } from "../components/ui";
-import { api, fetchAll, mapLimit } from "../lib/api";
+import { Chip, Empty, ErrorState, Loading, PageHead, Pager } from "../components/ui";
+import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { getBalance, loadSamities } from "../lib/data";
+import { loadSamities } from "../lib/data";
 import { dateLabel, phone, taka } from "../lib/format";
-import type { Loan, Member, Page } from "../lib/types";
+import { useI18n } from "../lib/i18n";
+import type { Member, Page } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 
 const SIZE = 20;
 
 export function Members() {
   const { is } = useAuth();
+  const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const q = params.get("q") ?? "";
   const status = params.get("status") ?? "";
@@ -30,25 +32,31 @@ export function Members() {
 
   function update(next: Record<string, string>) {
     const p = new URLSearchParams(params);
-    for (const [k, v] of Object.entries(next)) v ? p.set(k, v) : p.delete(k);
+    for (const [k, v] of Object.entries(next)) {
+      if (v) p.set(k, v);
+      else p.delete(k);
+    }
     setParams(p, { replace: true });
   }
 
   const samities = useAsync(loadSamities, []);
-  const list = useAsync(async () => {
-    const res = await api.get<Page<Member>>("/members", { q: q || undefined, status: status || undefined, page, size: SIZE });
-    const [balances, loans] = await Promise.all([
-      mapLimit(res.items, 8, (m) => getBalance(m.id)),
-      fetchAll<Loan>("/loans").then((ls) => ls.filter((l) => l.status !== "closed")),
-    ]);
-    return { res, balances: new Map(balances.map((b) => [b.member_id, b])), loans: new Map(loans.map((l) => [l.member_id, l])) };
-  }, [q, status, page]);
+  // One request: the server adds savings, unpaid deposits and the open loan to each row.
+  const list = useAsync(
+    async (signal) => ({
+      res: await api.get<Page<Member>>(
+        "/members",
+        { q: q || undefined, status: status || undefined, page, size: SIZE, include: "summary" },
+        { signal },
+      ),
+    }),
+    [q, status, page],
+  );
 
   const samityName = samities.data?.[0]?.name;
 
   return (
     <>
-      <PageHead title="Members" bn="সদস্য" sub={`${list.data?.res.total ?? "…"} members${samityName ? ` · ${samityName}` : ""}`}>
+      <PageHead title={t("Members")} bn="সদস্য" sub={`${list.data?.res.total ?? "…"} members${samityName ? ` · ${samityName}` : ""}`}>
         {is("admin") && (
           <Link className="btn pri" to="/members/new">
             + Add member
@@ -79,7 +87,7 @@ export function Members() {
               setParams({}, { replace: true });
             }}
           >
-            Clear filters
+            {t("Clear filters")}
           </button>
         )}
       </div>
@@ -89,7 +97,7 @@ export function Members() {
           <Loading />
         ) : list.error ? (
           <div className="pad">
-            <Alert>{list.error}</Alert>
+            <ErrorState error={list.error} onRetry={list.reload} />
           </div>
         ) : list.data && list.data.res.items.length === 0 ? (
           <Empty title={q ? `No members match “${q}”` : "No members yet"}>
@@ -115,8 +123,8 @@ export function Members() {
                   </thead>
                   <tbody>
                     {list.data.res.items.map((m) => {
-                      const b = list.data!.balances.get(m.id);
-                      const loan = list.data!.loans.get(m.id);
+                      const b = m.summary;
+                      const loan = b?.open_loan;
                       const unpaid = b?.unpaid_deposits ?? 0;
                       const inactive = b?.bylaw_status === "inactive" || m.status === "inactive";
                       return (
@@ -155,7 +163,7 @@ export function Members() {
                           {is("admin") && (
                             <td className="nolabel">
                               <Link to={`/members/${m.id}/edit`} className="rowact" style={{ fontSize: 14 }}>
-                                Edit
+                                {t("Edit")}
                               </Link>
                             </td>
                           )}

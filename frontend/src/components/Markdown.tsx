@@ -48,7 +48,7 @@ export function Markdown({ text }: { text: string }) {
         flushList();
         list = { ordered, items: [] };
       }
-      list.items.push((bullet ?? numbered)![1]);
+      list.items.push((bullet ?? numbered)?.[1] ?? "");
     } else if (!line.trim()) {
       flushPara();
       flushList();

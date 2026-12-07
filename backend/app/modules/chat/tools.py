@@ -12,6 +12,7 @@ from app.integrations.embeddings import get_embedding_client
 from app.integrations.llm.base import ToolCall, ToolSpec
 from app.modules.auth.models import User, UserRole
 from app.modules.auth.repositories import UserRepository
+from app.modules.auth.scope import narrow
 from app.modules.bylaws.repositories import BylawRepository
 from app.modules.bylaws.services import BylawService
 from app.modules.loans.repositories import LoanRepository
@@ -176,6 +177,7 @@ class ChatTools:
         if self.is_customer:
             raise ForbiddenError("Only staff can search members")
         page = await self.member_service.list(
+            self.user,
             samity_id=None, member_status=None, q=str(args.get("query", ""))[:100] or None, page=1, size=10
         )
         return {
@@ -216,7 +218,7 @@ class ChatTools:
 
     async def _tool_get_loans(self, args: dict[str, Any]) -> dict[str, Any]:
         member = await self._member(_int(args, "member_id"))
-        page = await self.loan_service.list(loan_status=None, member_id=member.id, page=1, size=10)
+        page = await self.loan_service.list(self.user, loan_status=None, member_id=member.id, page=1, size=10)
         return _dump(page)
 
     async def _tool_get_loan_schedule(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -226,14 +228,14 @@ class ChatTools:
         question = str(args.get("question", "")).strip()[:500]
         if len(question) < 2:
             raise ValueError("question is too short")
-        samity_id = int(args["samity_id"]) if args.get("samity_id") else None
-        if samity_id is None and self.is_customer:
-            own = await self.own_members()
-            samity_id = own[0]["samity_id"] if own else None
+        requested = int(args["samity_id"]) if args.get("samity_id") else None
         try:
-            result = await self.bylaw_service.search(question, limit=5, samity_id=samity_id)
+            # Everyone but the superadmin searches their own samity's bylaws
+            # (or the shared ones when their samity has none).
+            samity_id = narrow(self.user, requested)
         except NotFoundError:
-            result = await self.bylaw_service.search(question, limit=5)
+            samity_id = narrow(self.user, None)
+        result = await self.bylaw_service.search(question, limit=5, samity_id=samity_id)
 
         hits = []
         for hit in result.hits:

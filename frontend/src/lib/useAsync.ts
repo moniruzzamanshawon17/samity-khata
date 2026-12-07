@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type DependencyList } from "react";
+import { useCallback, useEffect, useState, type DependencyList } from "react";
 import { errorText } from "./api";
 
 export interface AsyncState<T> {
@@ -8,28 +8,32 @@ export interface AsyncState<T> {
   reload: () => void;
 }
 
-/** Runs `fn` when deps change; ignores results from stale runs. */
-export function useAsync<T>(fn: () => Promise<T>, deps: DependencyList): AsyncState<T> {
+/**
+ * Runs `fn` when deps change. The previous run is aborted (its AbortSignal
+ * fires, so a fetch that uses it is cancelled) and its result ignored.
+ */
+export function useAsync<T>(fn: (signal: AbortSignal) => Promise<T>, deps: DependencyList): AsyncState<T> {
   const [data, setData] = useState<T | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [tick, setTick] = useState(0);
-  const run = useRef(0);
 
   useEffect(() => {
-    const id = ++run.current;
+    const controller = new AbortController();
     setLoading(true);
     setError(null);
-    fn()
+    fn(controller.signal)
       .then((d) => {
-        if (id === run.current) setData(d);
+        if (!controller.signal.aborted) setData(d);
       })
       .catch((e) => {
-        if (id === run.current) setError(errorText(e));
+        if (!controller.signal.aborted) setError(errorText(e));
       })
       .finally(() => {
-        if (id === run.current) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
+    return () => controller.abort();
+    // `fn` is usually an inline closure; the caller lists what it depends on in `deps`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, tick]);
 

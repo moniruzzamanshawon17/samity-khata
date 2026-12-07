@@ -4,11 +4,12 @@ import { Icon } from "./Icon";
 import { Drawer } from "./Drawer";
 import markWhiteUrl from "../assets/brand/samity-khata-mark-white.svg";
 import { LangToggle, OverdueBell, PageTitle, pageMeta, QuickSearch, UserMenu, type MenuItem } from "./NavParts";
-import { ROLE_LABEL, useAuth } from "../lib/auth";
+import { useAuth } from "../lib/auth";
 import { useI18n } from "../lib/i18n";
 import { taka } from "../lib/format";
 import { useAsync } from "../lib/useAsync";
 import { loadSamities } from "../lib/data";
+import { startAutoSync } from "../lib/offlineQueue";
 import { PHONE, useMedia } from "../lib/useMedia";
 import type { Role } from "../lib/types";
 
@@ -25,10 +26,21 @@ const NAV: NavItem[] = [
   { to: "/collect", label: "Collect", icon: "plus", roles: ["admin", "staff"] },
   { to: "/loans", label: "Loans", icon: "loan", roles: ["admin", "staff"] },
   { to: "/ledger", label: "Ledger", icon: "list", roles: ["admin", "staff"] },
+  { to: "/reports", label: "Reports", icon: "book", roles: ["admin"] },
   { to: "/bylaws", label: "Bylaws", icon: "book", roles: ["admin", "staff"] },
   { to: "/assistant", label: "Assistant", icon: "chat", roles: ["admin", "staff"] },
+  { to: "/users", label: "Users", icon: "users", roles: ["admin"] },
+  { to: "/audit", label: "Audit log", icon: "list", roles: ["admin"] },
   { to: "/settings", label: "Settings", icon: "settings", roles: ["admin"] },
 ];
+
+/** English keys; shown through t(). */
+const ROLE_LABEL: Record<Role, string> = {
+  superadmin: "Platform · superadmin",
+  admin: "Secretary · admin",
+  staff: "Collector · staff",
+  customer: "Member",
+};
 
 /*
  * Layout by width:
@@ -37,7 +49,7 @@ const NAV: NavItem[] = [
  *   <768       dark top bar with a menu button that opens the sidebar as a drawer
  */
 export function AppShell() {
-  const { user, logout } = useAuth();
+  const { user, logout, is } = useAuth();
   const { t } = useI18n();
   const nav = useNavigate();
   const loc = useLocation();
@@ -48,6 +60,9 @@ export function AppShell() {
   const closeDrawer = useCallback(() => setDrawer(false), []);
   // Render only the header for the current size, so search/bell/menu aren't mounted twice.
   const isPhone = useMedia(PHONE);
+
+  // Send any collections saved offline on this phone, now and whenever the network returns.
+  useEffect(() => startAutoSync(), []);
 
   // Choosing a page closes the drawer and the phone search.
   useEffect(() => {
@@ -67,14 +82,14 @@ export function AppShell() {
 
   const samity = samities.data?.[0] ?? null;
   const samityName = samity?.name ?? "Samity Khata";
-  const items = NAV.filter((n) => n.roles.includes(user.role));
+  const items = NAV.filter((n) => is(...n.roles));
   const meta = pageMeta(loc.pathname);
-  const signOut = () => {
-    logout();
+  const signOut = async () => {
+    await logout();
     nav("/login");
   };
   const menu: MenuItem[] = [
-    ...(user.role === "admin" ? [{ label: "Settings", icon: "settings", to: "/settings" }] : []),
+    ...(is("admin") ? [{ label: "Settings", icon: "settings", to: "/settings" }] : []),
     { label: "Assistant", icon: "chat", to: "/assistant" },
     { label: "Pricing", icon: "loan", to: "/pricing" },
     { label: "Sign out", icon: "logout", onClick: signOut, danger: true },
@@ -90,13 +105,15 @@ export function AppShell() {
     </NavLink>
   );
 
-  const navList = (
+  // In the phone drawer, choosing a link closes it (also when it is the current page).
+  const renderNav = (onPick?: () => void) => (
     <nav className="navs" aria-label="Main">
       {items.map((n) => (
         <NavLink
           key={n.to}
           to={n.to}
           end={n.to === "/"}
+          onClick={onPick}
           className={({ isActive }) => `nav${isActive ? " active" : ""}`}
           aria-label={t(n.label)}
           title={t(n.label)}
@@ -130,7 +147,7 @@ export function AppShell() {
       <aside className="side side-main">
         {brand}
         <div className="side-label">Menu</div>
-        {navList}
+        {renderNav()}
         {foot}
       </aside>
 
@@ -144,7 +161,7 @@ export function AppShell() {
             <OverdueBell />
             <LangToggle />
             <span className="tn-sep" aria-hidden="true" />
-            <UserMenu name={user.name} sub={ROLE_LABEL[user.role]} email={user.email} items={menu} />
+            <UserMenu name={user.name} sub={t(ROLE_LABEL[user.role])} email={user.email} items={menu} />
           </div>
         </header>
         )}
@@ -158,7 +175,7 @@ export function AppShell() {
                 <Icon name="back" size={22} />
               </button>
               <div className="topbar-search">
-                <QuickSearch autoFocus />
+                <QuickSearch focusOnMount />
               </div>
             </>
           ) : (
@@ -179,7 +196,7 @@ export function AppShell() {
                   <Icon name="search" size={20} />
                 </button>
                 <OverdueBell compact />
-                <UserMenu name={user.name} sub={ROLE_LABEL[user.role]} email={user.email} items={menu} compact extra={<LangToggle />} />
+                <UserMenu name={user.name} sub={t(ROLE_LABEL[user.role])} email={user.email} items={menu} compact extra={<LangToggle />} />
               </div>
             </>
           )}
@@ -202,9 +219,8 @@ export function AppShell() {
               <Icon name="close" size={22} />
             </button>
           </div>
-          {/* Any link chosen in the drawer closes it (also when it is the current page). */}
-          <div className="drawer-body" onClick={(e) => (e.target as HTMLElement).closest("a") && closeDrawer()}>
-            {navList}
+          <div className="drawer-body">
+            {renderNav(closeDrawer)}
             {foot}
           </div>
         </Drawer>

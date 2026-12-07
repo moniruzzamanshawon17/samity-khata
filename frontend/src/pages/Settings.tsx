@@ -1,7 +1,8 @@
+import { Link } from "react-router-dom";
 import { useEffect, useState, type FormEvent } from "react";
 import { Alert, Chip, Loading, PageHead } from "../components/ui";
 import { api, errorText } from "../lib/api";
-import { ROLE_LABEL, useAuth } from "../lib/auth";
+import { useAuth } from "../lib/auth";
 import { invalidate, loadSamities } from "../lib/data";
 import { num, takaToPaisa } from "../lib/format";
 import { PLAN_PRICES } from "../lib/plans";
@@ -131,7 +132,7 @@ export function Settings() {
               </table>
             </div>
             <div className="pad mut" style={{ fontSize: 13, lineHeight: 1.6 }}>
-              Members sign up themselves (Register). Admin and collector accounts are created by the secretary with <code>scripts/create_user.py</code>. You are signed in as <b>{user?.name}</b> ({user?.email}) · {user ? ROLE_LABEL[user.role] : ""}.
+              Members sign up themselves (Register). Admin and collector logins are managed on the <Link to="/users">Users</Link> page. You are signed in as <b>{user?.name}</b> ({user?.email}) · {user?.role}.
             </div>
           </section>
         </div>

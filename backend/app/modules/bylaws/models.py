@@ -15,9 +15,16 @@ class BylawDocument(TimeSpent, Base):
     """
 
     __tablename__ = "bylaw_documents"
+    __table_args__ = (
+        # NULLS NOT DISTINCT: shared documents (samity_id NULL) also need unique titles.
+        UniqueConstraint(
+            "samity_id", "title", name="uq_bylaw_documents_samity_title",
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    title: Mapped[str] = mapped_column(String(200), unique=True)
+    title: Mapped[str] = mapped_column(String(200))
     filename: Mapped[str] = mapped_column(String(255))
     chunk_count: Mapped[int] = mapped_column(Integer)
     samity_id: Mapped[int | None] = mapped_column(

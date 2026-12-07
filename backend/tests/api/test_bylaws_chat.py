@@ -27,7 +27,9 @@ async def test_ingest_and_replace(client, users, samity):
 
     again = (await ingest(client, users, samity)).json()
     assert again["replaced"] is True
-    assert len((await client.get("/bylaws", headers=users.customer)).json()) == 1
+    assert len((await client.get("/bylaws", headers=users.staff)).json()) == 1
+    # A customer not linked to any member of this samity doesn't see its bylaws.
+    assert (await client.get("/bylaws", headers=users.customer)).json() == []
 
 
 async def test_ingest_rejects_bad_files_and_non_admins(client, users, samity):
@@ -39,7 +41,8 @@ async def test_ingest_rejects_bad_files_and_non_admins(client, users, samity):
     assert staff.status_code == 403
 
 
-async def test_search(client, users, samity):
+async def test_search(client, users, samity, own):
+    # `own` links the customer to a member of this samity, so they search its bylaws.
     await ingest(client, users, samity)
     hit = (await client.get("/bylaws/search", params={"q": "fine for a late monthly deposit"}, headers=users.customer)).json()
     assert hit["hits"] and all(h["similarity"] >= hit["threshold"] for h in hit["hits"])

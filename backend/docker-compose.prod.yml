@@ -1,0 +1,73 @@
+# Production-style stack: no --reload, no source bind mounts, migrations run
+# by start.sh before the server starts. Use it on a VPS:
+#   docker compose -f docker-compose.prod.yml --env-file .env up -d --build
+# (Render runs the same image with start.sh; see docs/RUNBOOK.md.)
+name: samity-khata-prod
+
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: ${DB_NAME:?set DB_NAME in .env}
+      POSTGRES_USER: ${DB_USER:?set DB_USER in .env}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: always
+    # Not published: only the API and MCP containers reach the database.
+
+  embedding:
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.8
+    command: ["--model-id", "intfloat/multilingual-e5-small"]
+    volumes:
+      - embedding_cache:/data
+    restart: always
+
+  api:
+    build: .
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      EMBEDDING_URL: http://embedding:80
+      APP_ENV: production
+      COOKIE_SECURE: "true"
+    command: ["sh", "start.sh"]
+    ports:
+      - "${API_HOST_PORT:-8000}:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+      embedding:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(urllib.request.urlopen('http://localhost:8000/health').status != 200)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    restart: always
+
+  mcp:
+    build: .
+    env_file: .env
+    environment:
+      DB_HOST: db
+      DB_PORT: 5432
+      EMBEDDING_URL: http://embedding:80
+      APP_ENV: production
+    command: ["python", "-m", "app.mcp", "--transport", "http", "--host", "0.0.0.0", "--port", "8001"]
+    ports:
+      - "${MCP_HOST_PORT:-8001}:8001"
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: always
+
+volumes:
+  postgres_data:
+  embedding_cache:

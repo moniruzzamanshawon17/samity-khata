@@ -15,7 +15,7 @@ def register_error_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content={"detail": exc.detail},
-            headers=exc.headers,
+            headers={**(exc.headers or {}), **(exc.extra_headers or {})} or None,
         )
 
     @app.exception_handler(IntegrityError)

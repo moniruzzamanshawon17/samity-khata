@@ -1,4 +1,5 @@
 import asyncio
+import sys
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -33,6 +34,10 @@ SAMITY_NAME = "Shapla Sanchay O Rindan Samabay Samity Ltd"
 BYLAWS = Path("data/bylaws")
 TODAY = date.today()
 
+SECOND_SAMITY = "Padma Mohila Unnayan Samity"
+SUPERADMIN = ("Platform Operator", "platform@example.com")
+
+# Admin and staff belong to the main samity; customers get it when linked to a member.
 USERS = [
     ("Nasrin Akter", "secretary@example.com", UserRole.ADMIN),
     ("Jamal Uddin", "collector@example.com", UserRole.STAFF),
@@ -96,13 +101,15 @@ class Seeder:
         self.samity_repo = samities
         self.reused: list[str] = []
 
-    async def user(self, name: str, email: str, role: UserRole) -> User:
+    async def user(self, name: str, email: str, role: UserRole, samity_id: int | None = None) -> User:
         existing = await self.users.get_by_email(email)
         if existing is not None:
             self.reused.append(email)
             return existing
         return await self.users.create(
-            User(name=name, email=email, password_hash=hash_password(PASSWORD), role=role)
+            User(
+                name=name, email=email, password_hash=hash_password(PASSWORD), role=role, samity_id=samity_id
+            )
         )
 
     async def record(self, by: User, member: Member, kind: TransactionType, paisa: int, on: date, loan_id: int | None = None):
@@ -115,7 +122,8 @@ class Seeder:
         """Disburse a loan and repay instalments on their due dates.
         instalments_paid=None pays every instalment due so far."""
         loan = await self.loans.create(
-            LoanCreate(member_id=member.id, principal_paisa=taka * 100, term_months=term, start_on=first_of_month(months_ago))
+            LoanCreate(member_id=member.id, principal_paisa=taka * 100, term_months=term, start_on=first_of_month(months_ago)),
+            collector,
         )
         model = await self.loan_repo.get(loan.id)
         payments: list[Payment] = []
@@ -133,10 +141,7 @@ class Seeder:
 async def seed() -> None:
     async with SessionLocal() as session:
         s = Seeder(session)
-        users = {email: await s.user(name, email, role) for name, email, role in USERS}
-        if s.reused:
-            print("Already existed, password unchanged: " + ", ".join(s.reused))
-        admin, collector = users["secretary@example.com"], users["collector@example.com"]
+        platform = await s.user(*SUPERADMIN, UserRole.SUPERADMIN)
 
         if await s.samity_repo.get_by_name(SAMITY_NAME) is not None:
             print(f"'{SAMITY_NAME}' already exists: nothing to do.")
@@ -146,6 +151,14 @@ async def seed() -> None:
             SamityCreate(name=SAMITY_NAME, union="Shantinagar", monthly_deposit_paisa=rules.MONTHLY_DEPOSIT_PAISA)
         )
         print(f"Samity #{samity.id} {samity.name}")
+
+        users = {
+            email: await s.user(name, email, role, samity.id if role != UserRole.CUSTOMER else None)
+            for name, email, role in USERS
+        }
+        if s.reused:
+            print("Already existed, password unchanged: " + ", ".join(s.reused))
+        admin, collector = users["secretary@example.com"], users["collector@example.com"]
 
         members: dict[str, Member] = {}
         for m in MEMBERS:
@@ -157,7 +170,8 @@ async def seed() -> None:
                     phone=m.phone,
                     user_id=users[m.login].id if m.login else None,
                     joined_on=first_of_month(m.months_ago),
-                )
+                ),
+                admin,
             )
             members[m.no] = member
             dates = deposit_dates(member.joined_on)
@@ -195,8 +209,34 @@ async def seed() -> None:
             except ServiceUnavailableError:
                 print(f"  skipped {name}: embedding service is not up (run scripts.ingest_bylaws later)")
 
+        await seed_second_samity(s, platform)
+
+
+async def seed_second_samity(s: Seeder, platform: User) -> None:
+    """A second, separate customer of the platform. Its secretary can't see
+    Shapla's data and Shapla's can't see Padma's: tenant isolation in the demo."""
+    padma = await s.samities.create(
+        SamityCreate(name=SECOND_SAMITY, union="Charghat", monthly_deposit_paisa=rules.MONTHLY_DEPOSIT_PAISA)
+    )
+    secretary = await s.user("Shahana Parvin", "padma.secretary@example.com", UserRole.ADMIN, padma.id)
+    for i, (name, months) in enumerate([("Kulsum Begum", 14), ("Momena Khatun", 10), ("Jharna Rani", 7)], 1):
+        member = await s.members.create(
+            MemberCreate(
+                samity_id=padma.id, member_no=f"PMS-{i:04d}", name=name, phone=f"0171555000{i}",
+                joined_on=first_of_month(months),
+            ),
+            secretary,
+        )
+        for on in deposit_dates(member.joined_on):
+            await s.record(secretary, member, TransactionType.DEPOSIT, padma.monthly_deposit_paisa, on)
+    print(f"Samity #{padma.id} {padma.name}: 3 members (login padma.secretary@example.com)")
+    print(f"Platform superadmin: {platform.email}")
+
 
 def main() -> None:
+    # Bylaw titles are Bangla; a Windows console defaults to cp1252 and can't print them.
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
     async def run() -> None:
         try:
             await seed()

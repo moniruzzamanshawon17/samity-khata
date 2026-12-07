@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { Component, useId, useRef, type ErrorInfo, type ReactNode } from "react";
+import { useFocusTrap } from "./focusTrap";
 import { Icon } from "./Icon";
 import type { LoanStatus, TxType } from "../lib/types";
 import { useI18n } from "../lib/i18n";
@@ -56,7 +57,7 @@ export function TxChip({ type, extra }: { type: TxType; extra?: string }) {
 export function LoanChip({ status }: { status: LoanStatus }) {
   const { t } = useI18n();
   const kind = status === "overdue" ? "bad" : status === "closed" ? "ok" : "neu";
-  return <Chip kind={kind}>{t(status[0].toUpperCase() + status.slice(1))}</Chip>;
+  return <Chip kind={kind}>{t(status.charAt(0).toUpperCase() + status.slice(1))}</Chip>;
 }
 
 export function Bar({ pct, small }: { pct: number; small?: boolean }) {
@@ -80,27 +81,70 @@ export function Modal({
   footer: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    ref.current?.querySelector<HTMLElement>("button, input, select, textarea")?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("keydown", onKey);
-      prev?.focus?.();
-    };
-  }, [onClose]);
+  const titleId = useId();
+  useFocusTrap(ref, onClose);
   return (
-    <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" ref={ref}>
-        <h2 id="modal-title">{title}</h2>
+    <div className="overlay">
+      {/* Clicking the dim backdrop closes the dialog; keyboard users have Escape. */}
+      <div className="overlay-hit" onClick={onClose} aria-hidden="true" />
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={ref}>
+        <h2 id={titleId}>{title}</h2>
         {children}
         <div className="actions" style={{ justifyContent: "flex-end", marginTop: 8 }}>
           {footer}
         </div>
       </div>
+    </div>
+  );
+}
+
+/** A failed load, with a way to try again. */
+export function ErrorState({ error, onRetry }: { error: string | null; onRetry?: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Alert>
+      <span>{error ?? t("Could not load this page.")}</span>
+      {onRetry ? (
+        <button type="button" className="btn sm" style={{ marginLeft: 12 }} onClick={onRetry}>
+          {t("Try again")}
+        </button>
+      ) : null}
+    </Alert>
+  );
+}
+
+/** Catches a crash while drawing a page, so one broken screen isn't a blank white app. */
+export class ErrorBoundary extends Component<{ children: ReactNode; resetKey?: unknown }, { failed: boolean }> {
+  state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Screen crashed", error, info.componentStack);
+  }
+
+  componentDidUpdate(prev: { resetKey?: unknown }) {
+    // Navigating to another page clears the error.
+    if (this.state.failed && prev.resetKey !== this.props.resetKey) this.setState({ failed: false });
+  }
+
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return <CrashNotice />;
+  }
+}
+
+function CrashNotice() {
+  const { t } = useI18n();
+  return (
+    <div className="empty" role="alert" style={{ margin: "48px auto", maxWidth: 420 }}>
+      <b>{t("Something went wrong on this screen.")}</b>
+      <p className="mut">{t("Your data is safe. Reload the page to continue.")}</p>
+      <button type="button" className="btn pri" onClick={() => window.location.reload()}>
+        {t("Reload")}
+      </button>
     </div>
   );
 }
@@ -116,22 +160,21 @@ export function Pager({
   total: number;
   onPage: (p: number) => void;
 }) {
+  const { t, locale } = useI18n();
   const pages = Math.max(1, Math.ceil(total / size));
   const from = total === 0 ? 0 : (page - 1) * size + 1;
   const to = Math.min(total, page * size);
   return (
     <div className="pager">
-      <span className="mut">
-        Showing {from}–{to} of {total}
-      </span>
+      <span className="mut">{t("Showing {from}–{to} of {total}", { from, to, total })}</span>
       <div className="pg">
-        <button className="pgb" type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label="Previous page">
+        <button className="pgb" type="button" disabled={page <= 1} onClick={() => onPage(page - 1)} aria-label={t("Previous page")}>
           ‹
         </button>
         <span className="mut" style={{ padding: "0 8px" }}>
-          {page} / {pages}
+          {page.toLocaleString(locale)} / {pages.toLocaleString(locale)}
         </span>
-        <button className="pgb" type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label="Next page">
+        <button className="pgb" type="button" disabled={page >= pages} onClick={() => onPage(page + 1)} aria-label={t("Next page")}>
           ›
         </button>
       </div>

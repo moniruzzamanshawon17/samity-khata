@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { BN_EXTRA } from "./bn";
 import { setFormatLang } from "./format";
 
 export type Lang = "en" | "bn";
 
 // Keys are the English text; missing Bangla entries fall back to English.
-const BN: Record<string, string> = {
+const BN_BASE: Record<string, string> = {
   Dashboard: "ড্যাশবোর্ড",
   Members: "সদস্য",
   Collect: "আদায়",
@@ -110,12 +111,34 @@ const BN: Record<string, string> = {
   "Samity Khata": "সমিতি খাতা",
 };
 
+const BN: Record<string, string> = { ...BN_BASE, ...BN_EXTRA };
+
+type Vars = Record<string, string | number>;
+
 interface I18n {
   lang: Lang;
   setLang: (l: Lang) => void;
-  t: (s: string) => string;
+  /** t("Showing {from}–{to} of {total}", { from: 1, to: 20, total: 57 }) */
+  t: (s: string, vars?: Vars) => string;
   locale: string;
 }
+
+/** Fill {name} placeholders. Numbers are written in the app language's digits. */
+export function interpolate(text: string, vars: Vars | undefined, lang: Lang): string {
+  if (!vars) return text;
+  return text.replace(/\{(\w+)\}/g, (whole, key: string) => {
+    const v = vars[key];
+    if (v === undefined) return whole;
+    return typeof v === "number" ? v.toLocaleString(lang === "bn" ? "bn-BD" : "en-IN") : v;
+  });
+}
+
+/** The Bangla text for a key, or the English key itself (used by tests and the check script). */
+export function translate(s: string, lang: Lang, vars?: Vars): string {
+  return interpolate(lang === "bn" ? (BN[s] ?? s) : s, vars, lang);
+}
+
+export const BN_KEYS = (): string[] => Object.keys(BN);
 
 const Ctx = createContext<I18n | null>(null);
 
@@ -141,7 +164,7 @@ export function I18nProvider({ children }: { children: ReactNode }) {
     document.documentElement.lang = lang;
   }, [lang]);
   const value = useMemo<I18n>(
-    () => ({ lang, setLang, t: (s) => (lang === "bn" ? BN[s] ?? s : s), locale: lang === "bn" ? "bn-BD" : "en-IN" }),
+    () => ({ lang, setLang, t: (s, vars) => translate(s, lang, vars), locale: lang === "bn" ? "bn-BD" : "en-IN" }),
     [lang, setLang],
   );
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;

@@ -50,6 +50,6 @@ async def resolve_user(session: AsyncSession, stdio_user_email: str | None) -> U
         user = await users.get_by_email(stdio_user_email)
     else:
         raise NotSignedIn("Not signed in: set MCP_USER_EMAIL for stdio, or send a bearer token")
-    if user is None:
-        raise NotSignedIn("This account no longer exists")
+    if user is None or not user.is_active:
+        raise NotSignedIn("This account no longer exists or is disabled")
     return user

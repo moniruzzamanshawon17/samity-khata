@@ -301,6 +301,8 @@ textarea.inp { height: auto; padding: 12px; resize: vertical; }
 
 /* ---------- Modal ---------- */
 .overlay { position: fixed; inset: 0; background: rgba(15, 42, 33, .42); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 50; }
+.overlay-hit { position: absolute; inset: 0; }
+.overlay > .modal { position: relative; }
 .modal { background: #fff; border-radius: 12px; padding: 24px; width: 100%; max-width: 480px; box-shadow: var(--shadow); }
 .modal h2 { font-size: 18px; margin-bottom: 8px; }
 .modal p { margin: 0 0 16px; color: var(--muted); font-size: 14px; line-height: 1.55; }
@@ -764,4 +766,14 @@ html[lang="en"] .phone { font-family: var(--font); }
   .phone:has(> .chat) { padding-bottom: calc(60px + env(safe-area-inset-bottom)); }
   .phone > .chat { flex: 1; }
   .phone:has(> .chat) .composer { bottom: calc(60px + env(safe-area-inset-bottom)); }
+}
+
+/* ---- Printable statement ---- */
+.statement { max-width: 860px; margin: 24px auto; padding: 0 16px; background: #fff; }
+.statement h2 { font-size: 18px; margin: 12px 0 8px; }
+@media print {
+  .no-print, .side, .topnav, .topbar { display: none !important; }
+  body.print-page { background: #fff; }
+  .statement { margin: 0; max-width: none; }
+  .statement table { font-size: 12px; }
 }

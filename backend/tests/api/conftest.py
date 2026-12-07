@@ -3,12 +3,14 @@ called in-process, and fake embeddings so no model container is needed.
 
 The database is the one in docker compose (localhost:5433), so start it first:
     docker compose up -d db
-If it isn't reachable these tests are skipped, not failed.
+If it isn't reachable these tests are skipped, not failed, unless REQUIRE_DB=1
+(set in CI), where a missing database is an error.
 """
 
 import hashlib
 import inspect
 import math
+import os
 import re
 from collections.abc import AsyncIterator
 from datetime import date
@@ -17,10 +19,10 @@ from pathlib import Path
 import asyncpg
 import httpx
 import pytest
-from alembic import command
 from alembic.config import Config
 from sqlalchemy import text
 
+from alembic import command
 from app.core.config import get_settings
 from app.core.security import hash_password
 from app.db.session import SessionLocal, engine
@@ -28,11 +30,15 @@ from app.integrations.embeddings import get_embedding_client
 from app.main import app
 from app.modules.auth.models import User
 from app.modules.loans import bylaw_rules as rules
+from app.modules.samities.models import Samity
 
 ROOT = Path(__file__).resolve().parents[2]
 PASSWORD = "password123"
 PASSWORD_HASH = hash_password(PASSWORD)  # hash once: argon2 is slow on purpose
-TABLES = "users, samities, members, loans, transactions, bylaw_documents, bylaw_chunks"
+TABLES = (
+    "users, samities, members, loans, transactions, bylaw_documents, bylaw_chunks, "
+    "audit_logs, chat_usage, refresh_tokens, password_reset_tokens, notifications, payment_intents"
+)
 
 
 def pytest_collection_modifyitems(items):
@@ -74,6 +80,8 @@ def database():
     try:
         asyncio.run(ensure_exists())
     except (OSError, asyncpg.PostgresError, TimeoutError) as exc:
+        if os.environ.get("REQUIRE_DB") == "1":
+            pytest.fail(f"REQUIRE_DB=1 but Postgres is not reachable: {exc}", pytrace=False)
         pytest.skip(f"Postgres not reachable at {settings.DB_HOST}:{settings.DB_PORT} ({exc}); run: docker compose up -d db")
 
     config = Config()
@@ -132,8 +140,12 @@ async def client(embeddings) -> AsyncIterator[httpx.AsyncClient]:
 
 
 class Users:
-    """Logged-in headers for each role. customer owns member 'own', not 'other'."""
+    """Logged-in headers for each role. customer owns member 'own', not 'other'.
 
+    admin and staff work for samity_id (Shapla Samity); superadmin runs the platform."""
+
+    superadmin: dict
+    samity_id: int
     admin: dict
     staff: dict
     customer: dict
@@ -145,6 +157,7 @@ class Users:
 @pytest.fixture
 async def users(client) -> Users:
     people = {
+        "superadmin": ("Platform", "platform@example.com", "superadmin"),
         "admin": ("Admin", "admin@example.com", "admin"),
         "staff": ("Collector", "staff@example.com", "staff"),
         "customer": ("Rahima", "rahima@example.com", "customer"),
@@ -152,12 +165,23 @@ async def users(client) -> Users:
     }
     result = Users()
     async with SessionLocal() as session:
-        rows = {key: User(name=n, email=e, password_hash=PASSWORD_HASH, role=r) for key, (n, e, r) in people.items()}
+        shapla = Samity(name="Shapla Samity", union="Shantinagar", monthly_deposit_paisa=rules.MONTHLY_DEPOSIT_PAISA)
+        session.add(shapla)
+        await session.flush()
+        result.samity_id = shapla.id
+        rows = {
+            key: User(
+                name=n, email=e, password_hash=PASSWORD_HASH, role=r,
+                samity_id=shapla.id if r in ("admin", "staff") else None,
+            )
+            for key, (n, e, r) in people.items()
+        }
         session.add_all(rows.values())
         await session.commit()
         result.customer_id, result.customer2_id = rows["customer"].id, rows["customer2"].id
     for key, (_, email, _) in people.items():
         r = await client.post("/auth/login", json={"email": email, "password": PASSWORD})
+        assert r.status_code == 200, r.text
         setattr(result, key, {"Authorization": f"Bearer {r.json()['access_token']}"})
     return result
 
@@ -169,12 +193,9 @@ def months_ago(n: int) -> date:
 
 @pytest.fixture
 async def samity(client, users) -> dict:
-    r = await client.post(
-        "/samities",
-        json={"name": "Shapla Samity", "union": "Shantinagar", "monthly_deposit_paisa": rules.MONTHLY_DEPOSIT_PAISA},
-        headers=users.admin,
-    )
-    assert r.status_code == 201, r.text
+    """The samity the admin and staff work for (created with the users)."""
+    r = await client.get(f"/samities/{users.samity_id}", headers=users.admin)
+    assert r.status_code == 200, r.text
     return r.json()
 
 

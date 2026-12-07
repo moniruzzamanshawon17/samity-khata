@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { Alert, Bar, Chip, Loading, Pager, TxChip } from "../components/ui";
+import { Alert, Bar, Chip, Loading, Pager, TxChip, ErrorState } from "../components/ui";
 import { api, fetchAll } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { getBalance, loadSamities } from "../lib/data";
@@ -30,7 +30,7 @@ export function MemberDetail() {
   const txs = useAsync(() => api.get<Page<Transaction>>("/transactions", { member_id: memberId, page, size: SIZE }), [memberId, page]);
 
   if (base.loading) return <Loading />;
-  if (base.error || !base.data) return <Alert>{base.error}</Alert>;
+  if (!base.data) return <ErrorState error={base.error} onRetry={base.reload} />;
   const { member: m, balance: b, loans, samity } = base.data;
   const open = loans.find((l) => l.status !== "closed") ?? null;
   const months = monthsBetween(m.joined_on);
@@ -57,6 +57,9 @@ export function MemberDetail() {
           </div>
         </div>
         <div className="actions">
+          <Link className="btn" to={`/print/statement/${m.id}`}>
+            Statement
+          </Link>
           {is("admin") && (
             <Link className="btn" to={`/members/${m.id}/edit`}>
               Edit

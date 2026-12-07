@@ -17,10 +17,14 @@ class SamityRepository:
         result = await self.session.execute(select(Samity).where(Samity.name == name))
         return result.scalar_one_or_none()
 
-    async def list(self, offset: int, limit: int) -> tuple[Sequence[Samity], int]:
-        total = await self.session.scalar(select(func.count()).select_from(Samity))
+    async def list(
+        self, *, only_id: int | None, offset: int, limit: int
+    ) -> tuple[Sequence[Samity], int]:
+        """`only_id` limits the list to one samity (the caller's tenant)."""
+        conditions = [Samity.id == only_id] if only_id is not None else []
+        total = await self.session.scalar(select(func.count()).select_from(Samity).where(*conditions))
         result = await self.session.execute(
-            select(Samity).order_by(Samity.id).offset(offset).limit(limit)
+            select(Samity).where(*conditions).order_by(Samity.id).offset(offset).limit(limit)
         )
         return result.scalars().all(), total or 0
 

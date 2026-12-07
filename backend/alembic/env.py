@@ -8,12 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 
 from app.core.config import get_settings
 from app.db.base import Base
-from app.modules.auth import models as auth_models  # noqa: F401
-from app.modules.bylaws import models as bylaws_models  # noqa: F401
-from app.modules.loans import models as loans_models  # noqa: F401
-from app.modules.members import models as members_models  # noqa: F401
-from app.modules.samities import models as samities_models  # noqa: F401
-from app.modules.transactions import models as transactions_models  # noqa: F401
+import app.db.models  # noqa: F401  (registers every table, one list for app and migrations)
 
 config = context.config
 config.set_main_option(

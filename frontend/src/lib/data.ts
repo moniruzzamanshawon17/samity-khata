@@ -1,8 +1,9 @@
 import { api, fetchAll } from "./api";
-import type { Balance, Loan, Member, Samity, Transaction } from "./types";
+import type { Balance, Member, MyMembership, Samity, Transaction, Loan } from "./types";
 
 // Small in-memory cache for lists many screens need (member names, the samity).
-// Call invalidate() after a write that changes them.
+// Call invalidate() after a write that changes them; logout calls it too, so
+// the next person to sign in on this device never sees the previous one's data.
 let membersP: Promise<Member[]> | null = null;
 let samitiesP: Promise<Samity[]> | null = null;
 
@@ -28,36 +29,21 @@ export async function memberMap(): Promise<Map<number, Member>> {
 
 export const getBalance = (id: number) => api.get<Balance>(`/members/${id}/balance`);
 
-export async function openLoanOf(memberId: number): Promise<Loan | null> {
-  const loans = await fetchAll<Loan>("/loans", { member_id: memberId });
-  return loans.find((l) => l.status !== "closed") ?? null;
-}
-
-/**
- * A member login (customer) cannot list members or loans. Their own member id
- * and loans are found through their own transactions, which the API scopes to them.
- */
+/** The member app's data: the member's own record, balance, loan and history. */
 export interface MyAccount {
   member: Member | null;
   balance: Balance | null;
+  /** The open loan, else the most recent one. */
   loan: Loan | null;
   transactions: Transaction[];
 }
 
 export async function loadMyAccount(): Promise<MyAccount> {
-  const transactions = await fetchAll<Transaction>("/transactions");
-  if (transactions.length === 0) return { member: null, balance: null, loan: null, transactions };
-  const memberId = transactions[0].member_id;
-  const [member, balance] = await Promise.all([api.get<Member>(`/members/${memberId}`), getBalance(memberId)]);
-  const loanIds = [...new Set(transactions.filter((t) => t.loan_id !== null).map((t) => t.loan_id as number))].sort((a, b) => b - a);
-  let loan: Loan | null = null;
-  for (const id of loanIds) {
-    const l = await api.get<Loan>(`/loans/${id}`);
-    if (l.status !== "closed") {
-      loan = l;
-      break;
-    }
-    loan ??= l;
-  }
-  return { member, balance, loan, transactions: transactions.filter((t) => t.member_id === memberId) };
+  const { memberships } = await api.get<{ memberships: MyMembership[] }>("/me/account");
+  const first = memberships[0];
+  if (!first) return { member: null, balance: null, loan: null, transactions: [] };
+  const loans = [...first.loans].sort((a, b) => b.id - a.id);
+  const loan = loans.find((l) => l.status !== "closed") ?? loans[0] ?? null;
+  const transactions = await fetchAll<Transaction>("/transactions", { member_id: first.member.id });
+  return { member: first.member, balance: first.balance, loan, transactions };
 }

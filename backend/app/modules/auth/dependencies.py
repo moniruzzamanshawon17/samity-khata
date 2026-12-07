@@ -5,6 +5,7 @@ import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from app.core.logging import user_id_var
 from app.core.security import decode_access_token
 from app.db.session import SessionDep
 from app.modules.auth.models import User, UserRole
@@ -37,8 +38,9 @@ async def get_current_user(
     # The role is read from the database, not the token, so a role change or
     # a deleted account takes effect immediately.
     user = await UserRepository(session).get_by_id(user_id)
-    if user is None:
+    if user is None or not user.is_active:  # disabling an account takes effect at once
         raise _unauthorized()
+    user_id_var.set(user.id)  # every log line of this request names the user
     return user
 
 
@@ -47,7 +49,8 @@ CurrentUser = Annotated[User, Depends(get_current_user)]
 
 def require_roles(*roles: UserRole) -> Callable[[User], Awaitable[User]]:
     async def check_role(user: CurrentUser) -> User:
-        if user.role not in roles:
+        # The platform superadmin may do anything a samity admin can.
+        if user.role not in roles and user.role != UserRole.SUPERADMIN:
             raise HTTPException(
                 status.HTTP_403_FORBIDDEN,
                 "You do not have permission to perform this action",
@@ -57,5 +60,6 @@ def require_roles(*roles: UserRole) -> Callable[[User], Awaitable[User]]:
     return check_role
 
 
+SuperAdminUser = Annotated[User, Depends(require_roles(UserRole.SUPERADMIN))]
 AdminUser = Annotated[User, Depends(require_roles(UserRole.ADMIN))]
 StaffUser = Annotated[User, Depends(require_roles(UserRole.ADMIN, UserRole.STAFF))]

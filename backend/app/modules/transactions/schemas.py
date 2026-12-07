@@ -4,6 +4,7 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
+from app.core.schemas import Page
 from app.modules.transactions.models import TransactionType
 
 
@@ -82,3 +83,17 @@ class BalanceRead(BaseModel):
     bylaw_status: str = Field(description="'inactive' at 3 or more unpaid deposits (Clause 2.4)")
     max_withdrawal_paisa: int = Field(description="Most that can be withdrawn now (Clause 3.5)")
     loan_ceiling_paisa: int = Field(description="Largest loan allowed by savings (Clause 4.2)")
+
+
+class TransactionTotals(BaseModel):
+    """Net of reversals, over every row matching the filters (not just this page)."""
+
+    deposits_paisa: int
+    withdrawals_paisa: int
+    repayments_paisa: int
+    in_paisa: int = Field(description="Deposits plus repayments")
+    out_paisa: int = Field(description="Withdrawals")
+
+
+class TransactionPage(Page[TransactionRead]):
+    totals: TransactionTotals

@@ -1,44 +1,61 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, getToken, setToken, setUnauthorizedHandler } from "./api";
-import type { Role, TokenResponse, User } from "./types";
+import { api, clearSession, refreshSession, setSessionEndedHandler } from "./api";
+import { invalidate } from "./data";
+import type { Role, User } from "./types";
 
 interface AuthState {
   user: User | null;
   loading: boolean;
+  /** True after the session ran out (not after a deliberate logout): Login shows a notice. */
+  expired: boolean;
   login: (email: string, password: string) => Promise<User>;
   register: (name: string, email: string, password: string) => Promise<User>;
-  logout: () => void;
+  logout: () => Promise<void>;
   is: (...roles: Role[]) => boolean;
 }
 
 const AuthContext = createContext<AuthState | null>(null);
 
+/** Everything cached for one login, so the next person on this device sees none of it. */
+function forgetLocalData() {
+  invalidate();
+  try {
+    for (const key of Object.keys(sessionStorage)) if (key.startsWith("sk.chat.")) sessionStorage.removeItem(key);
+    localStorage.removeItem("sk.token"); // left by older versions that stored the token
+  } catch {
+    /* storage blocked */
+  }
+}
+
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
-
-  const logout = useCallback(() => {
-    setToken(null);
-    setUser(null);
-  }, []);
+  const [expired, setExpired] = useState(false);
 
   useEffect(() => {
-    setUnauthorizedHandler(logout);
-    if (!getToken()) {
-      setLoading(false);
-      return;
-    }
-    api
-      .get<User>("/auth/me")
-      .then(setUser)
-      .catch(() => logout())
-      .finally(() => setLoading(false));
-  }, [logout]);
+    setSessionEndedHandler((reason) => {
+      forgetLocalData();
+      setUser(null);
+      setExpired(reason === "expired");
+    });
+    // Restore the login from the httpOnly refresh cookie, if there is one.
+    let cancelled = false;
+    refreshSession()
+      .then(async (ok) => {
+        if (ok && !cancelled) setUser(await api.get<User>("/auth/me"));
+      })
+      .catch(() => clearSession())
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const login = useCallback(async (email: string, password: string) => {
-    const t = await api.post<TokenResponse>("/auth/login", { email, password }, { auth: false });
-    setToken(t.access_token, t.expires_in);
+    forgetLocalData();
+    await api.login(email, password);
     const me = await api.get<User>("/auth/me");
+    setExpired(false);
     setUser(me);
     return me;
   }, []);
@@ -51,9 +68,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [login],
   );
 
+  const logout = useCallback(async () => {
+    try {
+      await api.logout(); // revokes the refresh cookie on the server
+    } catch {
+      clearSession(); // offline: at least forget it here
+    }
+    forgetLocalData();
+    setExpired(false);
+    setUser(null);
+  }, []);
+
   const value = useMemo<AuthState>(
-    () => ({ user, loading, login, register, logout, is: (...roles) => !!user && roles.includes(user.role) }),
-    [user, loading, login, register, logout],
+    () => ({
+      user,
+      loading,
+      expired,
+      login,
+      register,
+      logout,
+      // The platform superadmin can do everything a samity admin can.
+      is: (...roles) => !!user && (roles.includes(user.role) || (user.role === "superadmin" && roles.includes("admin"))),
+    }),
+    [user, loading, expired, login, register, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
@@ -68,8 +105,7 @@ export function homeFor(role: Role) {
   return role === "customer" ? "/me" : "/";
 }
 
-export const ROLE_LABEL: Record<Role, string> = {
-  admin: "Secretary · admin",
-  staff: "Collector · staff",
-  customer: "Member",
-};
+/** Only follow `from` if it is a path inside this app (not //evil.example or https://...). */
+export function safeFrom(from: unknown): string | null {
+  return typeof from === "string" && from.startsWith("/") && !from.startsWith("//") ? from : null;
+}

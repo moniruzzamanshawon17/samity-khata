@@ -1,11 +1,11 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { Alert, Loading, Modal, PageHead, Pager, TxChip } from "../components/ui";
+import { Alert, ErrorState, Loading, Modal, PageHead, Pager, TxChip } from "../components/ui";
 import { api, errorText } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { getBalance, loadMembers } from "../lib/data";
 import { dateLabel, taka } from "../lib/format";
-import type { Balance, Page, Transaction } from "../lib/types";
+import type { Balance, Transaction, TransactionPage } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 
 const SIZE = 20;
@@ -22,7 +22,7 @@ export function Ledger() {
 
   const members = useAsync(loadMembers, []);
   const list = useAsync(
-    () => api.get<Page<Transaction>>("/transactions", { member_id: memberId || undefined, from: from || undefined, to: to || undefined, page, size: SIZE }),
+    (signal) => api.get<TransactionPage>("/transactions", { member_id: memberId || undefined, from: from || undefined, to: to || undefined, page, size: SIZE }, { signal }),
     [memberId, from, to, page],
   );
   const byId = new Map((members.data ?? []).map((m) => [m.id, m]));
@@ -53,8 +53,9 @@ export function Ledger() {
   }
 
   const items = list.data?.items ?? [];
-  const inSum = items.filter((t) => (t.type === "deposit" || t.type === "repayment") && !t.reversed_by_id).reduce((s, t) => s + t.amount_paisa, 0);
-  const outSum = items.filter((t) => t.type === "withdrawal" && !t.reversed_by_id).reduce((s, t) => s + t.amount_paisa, 0);
+  // Totals over every entry matching the filters (all pages), net of reversals, from the server.
+  const inSum = list.data?.totals.in_paisa ?? 0;
+  const outSum = list.data?.totals.out_paisa ?? 0;
 
   const effect = (tx: Transaction) => (tx.type === "deposit" ? -tx.amount_paisa : tx.type === "withdrawal" ? tx.amount_paisa : 0);
 
@@ -84,8 +85,8 @@ export function Ledger() {
           <button className="btn" type="button" onClick={() => { setMemberId(""); setFrom(""); setTo(""); setPage(1); }}>Clear</button>
         )}
         <div style={{ marginLeft: "auto", display: "flex", gap: 24, flexWrap: "wrap" }}>
-          <div><div className="kpi-k" style={{ fontSize: 12 }}>IN (this page)</div><div style={{ fontWeight: 700, fontSize: 18 }}>{taka(inSum, { decimals: false })}</div></div>
-          <div><div className="kpi-k" style={{ fontSize: 12 }}>OUT (this page)</div><div style={{ fontWeight: 700, fontSize: 18 }}>{taka(outSum, { decimals: false })}</div></div>
+          <div><div className="kpi-k" style={{ fontSize: 12 }}>IN (all matching)</div><div style={{ fontWeight: 700, fontSize: 18 }}>{taka(inSum, { decimals: false })}</div></div>
+          <div><div className="kpi-k" style={{ fontSize: 12 }}>OUT (all matching)</div><div style={{ fontWeight: 700, fontSize: 18 }}>{taka(outSum, { decimals: false })}</div></div>
         </div>
       </div>
 
@@ -95,7 +96,7 @@ export function Ledger() {
         {list.loading && !list.data ? (
           <Loading />
         ) : list.error ? (
-          <div className="pad"><Alert>{list.error}</Alert></div>
+          <div className="pad"><ErrorState error={list.error} onRetry={list.reload} /></div>
         ) : (
           <>
             <div className="tbl-wrap" style={{ opacity: list.loading ? 0.6 : 1 }}>

@@ -8,9 +8,13 @@ async def test_samity_crud_and_roles(client, users, samity):
     assert (await client.get("/samities", headers=users.customer)).status_code == 403
 
     dup = await client.post(
-        "/samities", json={"name": "Shapla Samity", "union": "X", "monthly_deposit_paisa": 50000}, headers=users.admin
+        "/samities", json={"name": "Shapla Samity", "union": "X", "monthly_deposit_paisa": 50000}, headers=users.superadmin
     )
     assert dup.status_code == 409
+    admin_create = await client.post(
+        "/samities", json={"name": "Other", "union": "X", "monthly_deposit_paisa": 50000}, headers=users.admin
+    )
+    assert admin_create.status_code == 403  # only the platform superadmin adds samities
     staff_create = await client.post(
         "/samities", json={"name": "Other", "union": "X", "monthly_deposit_paisa": 50000}, headers=users.staff
     )

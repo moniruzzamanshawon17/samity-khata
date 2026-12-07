@@ -7,7 +7,7 @@ from app.db.session import SessionDep
 from app.modules.auth.dependencies import AdminUser, CurrentUser, StaffUser
 from app.modules.loans.models import LoanStatus
 from app.modules.loans.repositories import LoanRepository
-from app.modules.loans.schemas import LoanCreate, LoanRead, LoanSchedule
+from app.modules.loans.schemas import LoanCreate, LoanPreview, LoanPreviewRequest, LoanRead, LoanSchedule
 from app.modules.loans.services import LoanService
 from app.modules.members.repositories import MemberRepository
 from app.modules.samities.repositories import SamityRepository
@@ -38,20 +38,30 @@ LoanServiceDep = Annotated[LoanService, Depends(get_loan_service)]
         422: {"description": "Not eligible (Clause 4.1) or above the ceiling (Clause 4.2)"},
     },
 )
-async def create_loan(data: LoanCreate, _: AdminUser, service: LoanServiceDep) -> LoanRead:
-    return await service.create(data)
+async def create_loan(data: LoanCreate, user: AdminUser, service: LoanServiceDep) -> LoanRead:
+    return await service.create(data, user)
+
+
+@router.post(
+    "/preview",
+    response_model=LoanPreview,
+    responses={404: {"description": "Member not found"}},
+)
+async def preview_loan(data: LoanPreviewRequest, user: StaffUser, service: LoanServiceDep) -> LoanPreview:
+    """Eligibility, ceiling and repayment schedule for a loan, without issuing it."""
+    return await service.preview(data, user)
 
 
 @router.get("", response_model=Page[LoanRead])
 async def list_loans(
-    _: StaffUser,
+    user: StaffUser,
     service: LoanServiceDep,
     loan_status: LoanStatus | None = Query(None, alias="status"),
     member_id: int | None = Query(None, gt=0),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
 ) -> Page[LoanRead]:
-    return await service.list(loan_status=loan_status, member_id=member_id, page=page, size=size)
+    return await service.list(user, loan_status=loan_status, member_id=member_id, page=page, size=size)
 
 
 @router.get(

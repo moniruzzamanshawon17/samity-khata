@@ -1,13 +1,15 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import { MemberPicker } from "../components/MemberPicker";
-import { Alert, Loading } from "../components/ui";
+import { Alert, ErrorState, Loading } from "../components/ui";
+import { forgetOverdue } from "../components/NavParts";
 import { api, errorText } from "../lib/api";
-import { getBalance, loadMembers, openLoanOf } from "../lib/data";
-import { dateLabel, isoOf, monthsBetween, taka, takaToPaisa, todayIso } from "../lib/format";
-import { previewSchedule, TERMS } from "../lib/loan";
-import type { Loan, Member } from "../lib/types";
+import { loadMembers } from "../lib/data";
+import { dateLabel, paisaToInput, taka, takaToPaisa, todayIso } from "../lib/format";
+import { useI18n } from "../lib/i18n";
+import { TERMS } from "../lib/loan";
+import type { Loan, LoanPreview, Member } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 
 function Check({ ok, warn, children }: { ok: boolean; warn?: boolean; children: ReactNode }) {
@@ -20,16 +22,24 @@ function Check({ ok, warn, children }: { ok: boolean; warn?: boolean; children: 
   );
 }
 
-/** Clause 4.8, same rule as the backend: the first 10th at least 15 days after disbursement. */
-function firstDueDate(startIso: string): string {
-  const [y, m, d] = startIso.split("-").map(Number);
-  const earliest = new Date(y, m - 1, d + 15);
-  const due = new Date(earliest.getFullYear(), earliest.getMonth(), 10);
-  return isoOf(due >= earliest ? due : new Date(earliest.getFullYear(), earliest.getMonth() + 1, 10));
+/** Wait until typing pauses before asking the server for a new preview. */
+function useDebounced<T>(value: T, ms = 300): T {
+  const [v, setV] = useState(value);
+  useEffect(() => {
+    const id = setTimeout(() => setV(value), ms);
+    return () => clearTimeout(id);
+  }, [value, ms]);
+  return v;
 }
 
+/*
+ * Every number on this page (eligibility, ceiling, instalment, schedule) comes
+ * from POST /loans/preview, which runs the same bylaw code as POST /loans.
+ * The screen never does its own loan math, so it can't disagree with the server.
+ */
 export function LoanNew() {
   const nav = useNavigate();
+  const { t } = useI18n();
   const [params] = useSearchParams();
   const members = useAsync(loadMembers, []);
   const [member, setMember] = useState<Member | null>(null);
@@ -38,147 +48,188 @@ export function LoanNew() {
   const [start, setStart] = useState(todayIso());
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false); // blocks a second submit before React re-renders
 
   useEffect(() => {
     const id = Number(params.get("member"));
     if (id && members.data && !member) setMember(members.data.find((m) => m.id === id) ?? null);
   }, [members.data, params, member]);
 
-  const check = useAsync(async () => {
-    if (!member) return null;
-    const [balance, open] = await Promise.all([getBalance(member.id), openLoanOf(member.id)]);
-    return { balance, open };
-  }, [member?.id]);
+  const principal = takaToPaisa(amount);
+  const amountError = amount.trim() === "" ? t("Enter an amount") : principal === null || principal === 0 ? t("Enter an amount in taka, like 20000 or 20000.50") : null;
+  const ask = useDebounced({ memberId: member?.id ?? null, principal, term, start });
+
+  const preview = useAsync(
+    async (signal) => {
+      if (!ask.memberId || !ask.principal) return null;
+      return api.post<LoanPreview>(
+        "/loans/preview",
+        { member_id: ask.memberId, principal_paisa: ask.principal, term_months: ask.term, start_on: ask.start },
+        { signal },
+      );
+    },
+    [ask.memberId, ask.principal, ask.term, ask.start],
+  );
 
   if (members.loading) return <Loading />;
-  if (members.error) return <Alert>{members.error}</Alert>;
+  if (!members.data) return <ErrorState error={members.error} onRetry={members.reload} />;
 
-  const principal = takaToPaisa(amount) ?? 0;
-  const months = member ? monthsBetween(member.joined_on) : 0;
-  const c = check.data;
-  const ceiling = c?.balance.loan_ceiling_paisa ?? 0;
-  const over = !!c && principal > ceiling;
-  const ok6 = months >= 6;
-  const okDeposits = !!c && c.balance.unpaid_deposits === 0;
-  const okOpen = !!c && !c.open;
-  const okActive = !!c && c.balance.bylaw_status !== "inactive" && member?.status !== "inactive";
-  const eligible = ok6 && okDeposits && okOpen && okActive && !over && principal > 0;
-  const preview = previewSchedule(principal, term);
-  const chips = [10000, 20000, 30000].map((t) => t * 100).concat(ceiling > 0 ? [ceiling] : []);
+  const p = preview.data;
+  const ceiling = p?.ceiling_paisa ?? 0;
+  const upToDate = !!p && principal === ask.principal && term === ask.term && start === ask.start && member?.id === ask.memberId;
+  const eligible = upToDate && !!p?.eligible && !amountError;
+  const chips = [10000, 20000, 30000].map((v) => v * 100).concat(ceiling > 0 ? [ceiling] : []);
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!member) return;
+    if (!member || !principal || !eligible || inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
       const loan = await api.post<Loan>("/loans", { member_id: member.id, principal_paisa: principal, term_months: term, start_on: start });
+      forgetOverdue();
       nav(`/loans/${loan.id}`);
     } catch (err) {
       setError(errorText(err));
+      preview.reload(); // the member's situation may have changed: re-run the checks
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
 
   return (
     <>
-      <Link className="back" to="/loans">← Loans</Link>
-      <h1 className="ptitle" style={{ marginBottom: 4 }}>New loan</h1>
-      <p className="psub" style={{ marginBottom: 20 }}>The bylaw checks run before you can issue. The server checks them again when you submit.</p>
+      <Link className="back" to="/loans">← {t("Loans")}</Link>
+      <h1 className="ptitle" style={{ marginBottom: 4 }}>{t("New loan")}</h1>
+      <p className="psub" style={{ marginBottom: 20 }}>
+        {t("The bylaw checks run before you can issue. The server checks them again when you submit.")}
+      </p>
 
       <div className="row">
-        <form className="card col-3 stack" style={{ padding: 24, gap: 22 }} onSubmit={submit}>
+        <form className="card col-3 stack" style={{ padding: 24, gap: 22 }} onSubmit={submit} noValidate>
           {error && <Alert>{error}</Alert>}
           <div>
-            <label className="lbl" htmlFor="member">Member</label>
-            <MemberPicker members={members.data ?? []} value={member} onChange={setMember} />
+            <MemberPicker label={t("Member")} members={members.data} value={member} onChange={setMember} />
           </div>
           <div>
-            <label className="lbl" htmlFor="amt">Amount</label>
+            <label className="lbl" htmlFor="amt">{t("Amount")}</label>
             <div className="money">
               <span>Tk</span>
-              <input id="amt" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              <input
+                id="amt"
+                inputMode="decimal"
+                value={amount}
+                aria-invalid={!!amountError}
+                aria-describedby={amountError ? "amt-err" : "amt-hint"}
+                onChange={(e) => setAmount(e.target.value)}
+              />
             </div>
+            {amountError && <div className="err" id="amt-err">{amountError}</div>}
             <div className="pills" style={{ marginTop: 8 }}>
-              {[...new Set(chips)].map((p) => (
-                <button key={p} type="button" className="pill" aria-pressed={principal === p} onClick={() => setAmount(String(p / 100))}>
-                  {p === ceiling ? `Max ${taka(p, { decimals: false })}` : taka(p, { decimals: false })}
+              {[...new Set(chips)].map((v) => (
+                <button key={v} type="button" className="pill" aria-pressed={principal === v} onClick={() => setAmount(paisaToInput(v))}>
+                  {v === ceiling ? t("Max {amount}", { amount: taka(v, { decimals: false }) }) : taka(v, { decimals: false })}
                 </button>
               ))}
             </div>
-            {c && (
-              <div className="hint">
-                Ceiling for {member?.name.split(" ")[0]}: <b style={{ color: "var(--ink)" }}>{taka(ceiling, { decimals: false })}</b> = min(3 × savings {taka(c.balance.savings_balance_paisa, { decimals: false })}, Tk 50,000) · Clause 4.2
+            {p && (
+              <div className="hint" id="amt-hint">
+                {t("Ceiling for {name}:", { name: member?.name.split(" ")[0] ?? "" })}{" "}
+                <b style={{ color: "var(--ink)" }}>{taka(ceiling, { decimals: false })}</b> — {p.ceiling_rule}
+                {" · "}
+                {t("savings {amount}", { amount: taka(p.savings_paisa, { decimals: false }) })}
               </div>
             )}
           </div>
           <div>
-            <span className="lbl">Term</span>
-            <div className="pills">
+            <span className="lbl" id="term-lbl">{t("Term")}</span>
+            <div className="pills" role="group" aria-labelledby="term-lbl">
               {TERMS.map((n) => (
                 <button key={n} type="button" className="pill" aria-pressed={term === n} onClick={() => setTerm(n)}>
-                  {n} months
+                  {t("{n} months", { n })}
                 </button>
               ))}
             </div>
           </div>
           <div className="fgrid">
             <div>
-              <label className="lbl" htmlFor="sd">Start date</label>
+              <label className="lbl" htmlFor="sd">{t("Start date")}</label>
               <input className="inp" id="sd" type="date" max={todayIso()} value={start} onChange={(e) => setStart(e.target.value)} />
             </div>
             <div>
-              <span className="lbl">First instalment</span>
-              <div style={{ height: 44, display: "flex", alignItems: "center", fontWeight: 600 }}>{dateLabel(firstDueDate(start))}</div>
+              <span className="lbl">{t("First instalment")}</span>
+              <div style={{ height: 44, display: "flex", alignItems: "center", fontWeight: 600 }}>{p ? dateLabel(p.first_due_on) : "—"}</div>
             </div>
           </div>
-          {over && <Alert>Above the ceiling. {taka(principal, { decimals: false })} is more than the limit of {taka(ceiling, { decimals: false })} (Clause 4.2).</Alert>}
           <div className="form-foot">
-            <Link className="btn" to="/loans">Cancel</Link>
+            <Link className="btn" to="/loans">{t("Cancel")}</Link>
             <button className="btn pri lg" type="submit" disabled={!member || !eligible || busy}>
-              {busy ? "Issuing…" : `Issue loan${principal ? ` · ${taka(principal, { decimals: false })}` : ""}`}
+              {busy ? t("Issuing…") : principal ? t("Issue loan · {amount}", { amount: taka(principal, { decimals: false }) }) : t("Issue loan")}
             </button>
           </div>
         </form>
 
         <div className="col-2 stack">
-          <section className="card pad">
-            <h2 style={{ marginBottom: 6 }}>Eligibility · Clause 4.1</h2>
+          <section className="card pad" aria-live="polite">
+            <h2 style={{ marginBottom: 6 }}>{t("Eligibility · Clause 4.1")}</h2>
             {!member ? (
-              <p className="mut" style={{ fontSize: 14 }}>Choose a member to run the checks.</p>
-            ) : check.loading ? (
+              <p className="mut" style={{ fontSize: 14 }}>{t("Choose a member to run the checks.")}</p>
+            ) : preview.loading && !p ? (
               <Loading />
-            ) : check.error ? (
-              <Alert>{check.error}</Alert>
-            ) : (
+            ) : preview.error ? (
+              <ErrorState error={preview.error} onRetry={preview.reload} />
+            ) : p ? (
               <>
-                <Check ok={ok6}>Member for 6+ months <span className="mut">({months} months)</span></Check>
-                <Check ok={okDeposits}>No unpaid monthly deposits {c && c.balance.unpaid_deposits > 0 && <span className="mut">({c.balance.unpaid_deposits} unpaid)</span>}</Check>
-                <Check ok={okOpen}>No other open loan {c?.open && <Link to={`/loans/${c.open.id}`}>(loan #{c.open.id})</Link>}</Check>
-                <Check ok={okActive}>Active member (Clause 2.4)</Check>
-                <Check ok warn>Guarantor (4.1d) <span className="mut">— not tracked by the system yet; check on paper</span></Check>
+                {p.problems.length === 0 ? (
+                  <Check ok>{t("Meets every bylaw rule the system checks.")}</Check>
+                ) : (
+                  p.problems.map((problem) => (
+                    <Check key={problem} ok={false}>{problem}</Check>
+                  ))
+                )}
+                <Check ok warn>
+                  {t("Guarantor (4.1d)")} <span className="mut">— {t("not tracked by the system yet; check on paper")}</span>
+                </Check>
               </>
-            )}
+            ) : null}
           </section>
-          <section className="card pad">
-            <h2 style={{ marginBottom: 12 }}>Repayment preview</h2>
-            <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 14, marginBottom: 14 }}>
-              <div><div className="mut" style={{ fontSize: 13 }}>Monthly instalment</div><div style={{ fontSize: 24, fontWeight: 700 }}>{taka(preview.emi, { decimals: false })}</div></div>
-              <div><div className="mut" style={{ fontSize: 13 }}>Total interest ≈</div><div style={{ fontSize: 24, fontWeight: 700 }}>{taka(preview.totalInterest, { decimals: false })}</div></div>
-            </div>
-            <div className="tbl-wrap">
-              <table className="t">
-                <thead><tr><th>Month</th><th className="num">Interest</th><th className="num">Principal</th><th className="num">Balance</th></tr></thead>
-                <tbody>
-                  {preview.rows.slice(0, 4).map((r) => (
-                    <tr key={r.month}><td>{r.month}</td><td className="num">{taka(r.interest)}</td><td className="num">{taka(r.principal)}</td><td className="num">{taka(r.balance)}</td></tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="mut" style={{ fontSize: 12, marginTop: 8 }}>EMI rounded up to whole taka (Clause 4.7). 1% a month on the remaining principal. The final schedule comes from the server.</div>
-          </section>
+          {p && (
+            <section className="card pad">
+              <h2 style={{ marginBottom: 12 }}>{t("Repayment preview")}</h2>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(2, minmax(0, 1fr))", gap: 14, marginBottom: 14 }}>
+                <div>
+                  <div className="mut" style={{ fontSize: 13 }}>{t("Monthly instalment")}</div>
+                  <div style={{ fontSize: 24, fontWeight: 700 }}>{taka(p.instalment_paisa, { decimals: false })}</div>
+                </div>
+                <div>
+                  <div className="mut" style={{ fontSize: 13 }}>{t("Total interest")}</div>
+                  <div style={{ fontSize: 24, fontWeight: 700 }}>{taka(p.total_interest_paisa, { decimals: false })}</div>
+                </div>
+              </div>
+              <div className="tbl-wrap">
+                <table className="t">
+                  <thead>
+                    <tr><th>{t("Due")}</th><th className="num">{t("Interest")}</th><th className="num">{t("Principal")}</th><th className="num">{t("Balance")}</th></tr>
+                  </thead>
+                  <tbody>
+                    {p.rows.slice(0, 4).map((r) => (
+                      <tr key={r.month}>
+                        <td>{dateLabel(r.due_on)}</td>
+                        <td className="num">{taka(r.interest_paisa)}</td>
+                        <td className="num">{taka(r.principal_paisa)}</td>
+                        <td className="num">{taka(r.balance_after_paisa)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <div className="mut" style={{ fontSize: 12, marginTop: 8 }}>
+                {t("Calculated by the server with the samity's bylaw: {rate}% a year on the remaining principal.", { rate: p.annual_rate_bp / 100 })}
+              </div>
+            </section>
+          )}
         </div>
       </div>
     </>

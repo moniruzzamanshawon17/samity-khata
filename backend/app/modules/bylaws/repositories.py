@@ -11,14 +11,21 @@ class BylawRepository:
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
-    async def get_by_title_for_update(self, title: str) -> BylawDocument | None:
+    async def get_by_title_for_update(self, title: str, samity_id: int | None) -> BylawDocument | None:
+        owner = BylawDocument.samity_id.is_(None) if samity_id is None else BylawDocument.samity_id == samity_id
         result = await self.session.execute(
-            select(BylawDocument).where(BylawDocument.title == title).with_for_update()
+            select(BylawDocument).where(BylawDocument.title == title, owner).with_for_update()
         )
         return result.scalar_one_or_none()
 
-    async def list_documents(self) -> Sequence[BylawDocument]:
-        result = await self.session.execute(select(BylawDocument).order_by(BylawDocument.id))
+    async def list_documents(self, samity_id: int | None = None) -> Sequence[BylawDocument]:
+        """Every document, or one samity's plus the shared (samity_id NULL) ones."""
+        stmt = select(BylawDocument)
+        if samity_id is not None:
+            stmt = stmt.where(
+                (BylawDocument.samity_id == samity_id) | BylawDocument.samity_id.is_(None)
+            )
+        result = await self.session.execute(stmt.order_by(BylawDocument.id))
         return result.scalars().all()
 
     async def document_ids_for_samity(self, samity: Samity) -> list[int]:
@@ -31,6 +38,13 @@ class BylawRepository:
         if samity.bylaw_document_id is not None:
             ids.add(samity.bylaw_document_id)
         return sorted(ids)
+
+    async def shared_document_ids(self) -> list[int]:
+        """Platform-wide template bylaws (not owned by any samity)."""
+        result = await self.session.execute(
+            select(BylawDocument.id).where(BylawDocument.samity_id.is_(None))
+        )
+        return sorted(result.scalars().all())
 
     async def delete_chunks(self, document_id: int) -> None:
         await self.session.execute(delete(BylawChunk).where(BylawChunk.document_id == document_id))

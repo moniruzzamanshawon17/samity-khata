@@ -11,6 +11,7 @@ dependencies = [
     "google-genai>=3.6.1",
     "httpx>=0.28.1",
     "mcp>=2.3,<3",
+    "openpyxl>=3.1.5",
     "pgvector>=0.5.1",
     "pwdlib[argon2]>=0.4.2",
     "pydantic-settings>=2.16.3",
@@ -18,14 +19,36 @@ dependencies = [
     "pyjwt>=2.15.1",
     "pypdf>=7.1.1",
     "python-multipart>=0.0.34",
+    "sentry-sdk[fastapi]>=2.75.0",
     "sqlalchemy[asyncio]>=2.1.9",
 ]
 
 [dependency-groups]
 dev = [
+    "mypy>=2.4.1",
     "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
 ]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "C4", "PIE", "RUF"]
+# B008: FastAPI's Depends()/Query()/Form() defaults are the intended pattern.
+# Style-only rules left off to avoid churning existing, readable code.
+ignore = ["B008", "E501", "RUF001", "RUF002", "RUF003", "SIM102", "SIM108", "RUF005", "UP046", "B905", "E731"]
+
+[tool.mypy]
+python_version = "3.12"
+plugins = ["pydantic.mypy"]
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true

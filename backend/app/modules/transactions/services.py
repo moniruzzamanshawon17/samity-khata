@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 from collections.abc import Sequence
 from datetime import date
 
@@ -11,8 +12,9 @@ from app.core.exceptions import (
     NotFoundError,
     UnprocessableError,
 )
-from app.core.schemas import Page
+from app.modules.audit.services import audit, snapshot
 from app.modules.auth.models import User, UserRole
+from app.modules.auth.scope import in_scope, samity_scope
 from app.modules.loans import bylaw_rules as rules
 from app.modules.loans.calculations import Payment
 from app.modules.loans.models import Loan, LoanStatus
@@ -26,7 +28,9 @@ from app.modules.transactions.repositories import TransactionRepository
 from app.modules.transactions.schemas import (
     BalanceRead,
     TransactionCreate,
+    TransactionPage,
     TransactionRead,
+    TransactionTotals,
 )
 
 ALREADY_REVERSED = "This transaction has already been reversed"
@@ -45,40 +49,79 @@ class TransactionService:
         self.loans = loans
         self.samities = samities
 
-    async def record(self, data: TransactionCreate, recorded_by: User) -> Transaction:
+    async def record(
+        self, data: TransactionCreate, recorded_by: User, idempotency_key: str | None = None
+    ) -> Transaction:
+        """Record money. With an idempotency key, a retry of the same request
+        (double tap, lost response, offline queue) returns the first transaction
+        instead of recording the money twice."""
         member = await self.repo.lock_member(data.member_id)
-        if member is None:
+        if member is None or not in_scope(recorded_by, member.samity_id):
             raise NotFoundError("Member not found")
+        if idempotency_key is not None:
+            # The member row is locked, so a concurrent retry waits here and
+            # then finds the first one's row.
+            earlier = await self.repo.get_by_idempotency_key(recorded_by.id, idempotency_key)
+            if earlier is not None:
+                return self._same_request(earlier, data)
 
         if data.type == TransactionType.WITHDRAWAL:
             if recorded_by.role != UserRole.ADMIN:
                 raise ForbiddenError("Collectors cannot record withdrawals (Clause 6.2)")
             await self._check_withdrawal(member, data.amount_paisa, data.occurred_on)
         if data.type == TransactionType.REPAYMENT:
+            if data.loan_id is None:  # the schema requires it; this narrows the type
+                raise UnprocessableError("A repayment needs a loan_id")
             await self._apply_repayment(
                 data.loan_id, member, data.amount_paisa, data.occurred_on
             )
 
         # Saving commits the transaction and any loan status change together.
-        return await self.repo.save(
-            Transaction(
-                member_id=member.id,
-                type=data.type,
-                amount_paisa=data.amount_paisa,
-                occurred_on=data.occurred_on,
-                recorded_by=recorded_by.id,
-                loan_id=data.loan_id,
+        try:
+            return await self.repo.save(
+                Transaction(
+                    member_id=member.id,
+                    type=data.type,
+                    amount_paisa=data.amount_paisa,
+                    occurred_on=data.occurred_on,
+                    recorded_by=recorded_by.id,
+                    loan_id=data.loan_id,
+                    idempotency_key=idempotency_key,
+                )
             )
+        except IntegrityError:
+            if idempotency_key is None:
+                raise
+            earlier = await self.repo.get_by_idempotency_key(recorded_by.id, idempotency_key)
+            if earlier is None:
+                raise
+            return self._same_request(earlier, data)
+
+    @staticmethod
+    def _same_request(earlier: Transaction, data: TransactionCreate) -> Transaction:
+        same = (
+            earlier.member_id == data.member_id
+            and earlier.type == data.type
+            and earlier.amount_paisa == data.amount_paisa
+            and earlier.loan_id == data.loan_id
         )
+        if not same:
+            raise ConflictError("This Idempotency-Key was already used for a different transaction")
+        return earlier
 
     async def reverse(self, transaction_id: int, recorded_by: User) -> Transaction:
         original = await self.repo.get(transaction_id)
         if original is None:
             raise NotFoundError("Transaction not found")
+        owner = await self.members.get(original.member_id)
+        if owner is None or not in_scope(recorded_by, owner.samity_id):
+            raise NotFoundError("Transaction not found")
         if original.type == TransactionType.REVERSAL:
             raise UnprocessableError("A reversal cannot itself be reversed")
 
         member = await self.repo.lock_member(original.member_id)
+        if member is None:
+            raise NotFoundError("Member not found")
         if await self.repo.get_reversal_of(original.id) is not None:
             raise ConflictError(ALREADY_REVERSED)
         if original.type == TransactionType.DEPOSIT:
@@ -87,10 +130,14 @@ class TransactionService:
         if original.type == TransactionType.REPAYMENT and original.loan_id is not None:
             # Undoing a repayment raises what's owed, and may reopen a closed loan.
             loan = await self.loans.get_for_update(original.loan_id)
+            if loan is None:
+                raise NotFoundError("Loan not found")
             payments = await self._payments(loan)
             payments.remove(Payment(original.occurred_on, original.amount_paisa))
             sync_status(loan, payments)
 
+        audit(self.repo.session, actor_id=recorded_by.id, samity_id=owner.samity_id, entity="transaction",
+              entity_id=original.id, action="reverse", before=snapshot(original))
         try:
             return await self.repo.save(
                 Transaction(
@@ -116,13 +163,16 @@ class TransactionService:
         date_to: date | None,
         page: int,
         size: int,
-    ) -> Page[TransactionRead]:
+        recorded_by: int | None = None,
+    ) -> TransactionPage:
         if date_from and date_to and date_from > date_to:
             raise UnprocessableError("'from' must be on or before 'to'")
 
         member_ids = await self._visible_member_ids(user, member_id)
-        rows, total = await self.repo.list(
+        rows, total, sums = await self.repo.list(
             member_ids=member_ids,
+            samity_id=samity_scope(user),
+            recorded_by=recorded_by,
             date_from=date_from,
             date_to=date_to,
             offset=(page - 1) * size,
@@ -134,11 +184,25 @@ class TransactionService:
             )
             for tx, reversed_by in rows
         ]
-        return Page(items=items, total=total, page=page, size=size)
+        return TransactionPage(
+            items=items,
+            total=total,
+            page=page,
+            size=size,
+            totals=TransactionTotals(
+                deposits_paisa=sums.deposits,
+                withdrawals_paisa=sums.withdrawals,
+                repayments_paisa=sums.repayments,
+                in_paisa=sums.deposits + sums.repayments,
+                out_paisa=sums.withdrawals,
+            ),
+        )
 
     async def balance(self, member: Member) -> BalanceRead:
         totals = await self.repo.totals(member.id)
         samity = await self.samities.get(member.samity_id)
+        if samity is None:  # members.samity_id is a NOT NULL foreign key
+            raise NotFoundError("Samity not found")
         unpaid = rules.unpaid_deposits(
             member.joined_on, date.today(), totals.deposits, samity.monthly_deposit_paisa
         )
@@ -162,7 +226,13 @@ class TransactionService:
     ) -> Sequence[int] | None:
         """Which members' transactions the caller may list. None means all."""
         if user.role != UserRole.CUSTOMER:
-            return [member_id] if member_id is not None else None
+            # The samity scope is applied in the query; an outside member is a 404.
+            if member_id is not None:
+                member = await self.members.get(member_id)
+                if member is None or not in_scope(user, member.samity_id):
+                    raise NotFoundError("Member not found")
+                return [member_id]
+            return None
 
         own_ids = await self.repo.member_ids_for_user(user.id)
         if member_id is None:
@@ -216,8 +286,8 @@ class TransactionService:
             return 0
         return position_of(loan, await self._payments(loan)).principal_outstanding_paisa
 
-    async def _payments(self, loan: Loan) -> list[Payment]:
-        return list((await self.loans.payments([loan.id])).get(loan.id, []))
+    async def _payments(self, loan: Loan) -> builtins.list[Payment]:
+        return builtins.list((await self.loans.payments([loan.id])).get(loan.id, []))
 
     async def _ensure_savings_cover(self, member: Member, amount_paisa: int) -> None:
         totals = await self.repo.totals(member.id)

@@ -1,20 +1,30 @@
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState, type KeyboardEvent } from "react";
 import { Icon } from "./Icon";
 import { initials, phone } from "../lib/format";
+import { useI18n } from "../lib/i18n";
 import type { Member } from "../lib/types";
 
+/**
+ * Search-and-pick a member: the ARIA combobox pattern. Typing filters the
+ * list; ↑/↓ move through it, Enter picks, Escape clears. The active option is
+ * announced through aria-activedescendant, so focus stays in the input.
+ */
 export function MemberPicker({
   members,
   value,
   onChange,
-  id = "member",
+  label,
 }: {
   members: Member[];
   value: Member | null;
   onChange: (m: Member | null) => void;
-  id?: string;
+  label: string;
 }) {
+  const { t } = useI18n();
+  const id = useId();
+  const listId = `${id}-list`;
   const [q, setQ] = useState("");
+  const [active, setActive] = useState(0);
   const matches = useMemo(() => {
     const s = q.trim().toLowerCase();
     const list = s
@@ -25,46 +35,101 @@ export function MemberPicker({
 
   if (value)
     return (
-      <div style={{ display: "flex", alignItems: "center", gap: 12, border: "1px solid var(--control)", borderRadius: 10, padding: "10px 12px" }}>
-        <span className="avatar" style={{ width: 40, height: 40, background: "#d7ebe1", color: "var(--ok)" }}>
-          {initials(value.name)}
-        </span>
-        <div style={{ flex: 1, minWidth: 0 }}>
-          <div style={{ fontWeight: 600 }}>{value.name}</div>
-          <div className="mut" style={{ fontSize: 13 }}>
-            {value.member_no} · {phone(value.phone)}
+      <div>
+        <span className="lbl" id={`${id}-label`}>{label}</span>
+        <div
+          aria-labelledby={`${id}-label`}
+          style={{ display: "flex", alignItems: "center", gap: 12, border: "1px solid var(--control)", borderRadius: 10, padding: "10px 12px" }}
+        >
+          <span className="avatar" style={{ width: 40, height: 40, background: "#d7ebe1", color: "var(--ok)" }} aria-hidden="true">
+            {initials(value.name)}
+          </span>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontWeight: 600 }}>{value.name}</div>
+            <div className="mut" style={{ fontSize: 13 }}>
+              {value.member_no} · {phone(value.phone)}
+            </div>
           </div>
+          <button type="button" className="quick" onClick={() => onChange(null)} aria-label={t("Change member")}>
+            {t("Change")}
+          </button>
         </div>
-        <button type="button" className="quick" onClick={() => onChange(null)}>
-          Change
-        </button>
       </div>
     );
 
+  const pick = (m: Member | undefined) => {
+    if (m) {
+      onChange(m);
+      setQ("");
+    }
+  };
+  const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      setActive((a) => Math.min(a + 1, matches.length - 1));
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      setActive((a) => Math.max(a - 1, 0));
+    } else if (e.key === "Enter") {
+      e.preventDefault(); // don't submit the form
+      pick(matches[active]);
+    } else if (e.key === "Escape") {
+      setQ("");
+    }
+  };
+
   return (
     <div>
-      <label className="search" style={{ maxWidth: "none", height: 44 }}>
+      <label className="lbl" htmlFor={id}>{label}</label>
+      <div className="search" style={{ maxWidth: "none", height: 44 }}>
         <Icon name="search" size={16} color="var(--muted)" />
-        <span className="sr-only">Find member</span>
-        <input id={id} autoFocus placeholder="Name, phone or member no." value={q} onChange={(e) => setQ(e.target.value)} />
-      </label>
-      <div role="listbox" aria-label="Matching members" style={{ marginTop: 8, border: "1px solid var(--line)", borderRadius: 10, overflow: "hidden" }}>
-        {matches.map((m) => (
-          <button
+        <input
+          id={id}
+          role="combobox"
+          aria-expanded={matches.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={matches[active] ? `${id}-opt-${matches[active].id}` : undefined}
+          placeholder={t("Name, phone or member no.")}
+          value={q}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setActive(0);
+          }}
+          onKeyDown={onKey}
+        />
+      </div>
+      <ul
+        id={listId}
+        role="listbox"
+        aria-label={t("Matching members")}
+        style={{ listStyle: "none", padding: 0, marginTop: 8, border: "1px solid var(--line)", borderRadius: 10, overflow: "hidden" }}
+      >
+        {matches.map((m, i) => (
+          // Keyboard users pick with ↑/↓/Enter in the input (aria-activedescendant), so the
+          // option itself only needs a pointer handler.
+          // eslint-disable-next-line jsx-a11y/click-events-have-key-events
+          <li
             key={m.id}
-            type="button"
+            id={`${id}-opt-${m.id}`}
             role="option"
-            aria-selected="false"
-            onClick={() => onChange(m)}
-            style={{ display: "flex", width: "100%", alignItems: "center", gap: 10, padding: "10px 12px", border: 0, borderBottom: "1px solid var(--line-2)", background: "#fff", cursor: "pointer", textAlign: "left", minHeight: 44 }}
+            aria-selected={i === active}
+            onMouseDown={(e) => e.preventDefault() /* keep focus in the input */}
+            onClick={() => pick(m)}
+            style={{
+              display: "flex", alignItems: "center", gap: 10, padding: "10px 12px", borderBottom: "1px solid var(--line-2)",
+              background: i === active ? "var(--line-2, #f1f5f3)" : "#fff", cursor: "pointer", minHeight: 44,
+            }}
           >
             <b style={{ fontSize: 13, minWidth: 76 }}>{m.member_no}</b>
             <span style={{ flex: 1 }}>{m.name}</span>
             <span className="mut" style={{ fontSize: 13 }}>{phone(m.phone)}</span>
-          </button>
+          </li>
         ))}
-        {matches.length === 0 && <div className="mut" style={{ padding: 12, fontSize: 14 }}>No member matches “{q}”.</div>}
-      </div>
+        {matches.length === 0 && (
+          <li className="mut" style={{ padding: 12, fontSize: 14 }}>{t("No member matches “{q}”.", { q })}</li>
+        )}
+      </ul>
     </div>
   );
 }

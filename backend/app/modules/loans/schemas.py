@@ -63,10 +63,34 @@ class ScheduleRow(BaseModel):
     interest_paisa: int
     principal_paisa: int
     balance_after_paisa: int
+    state: Literal["paid", "due", "overdue", "upcoming"] | None = Field(
+        default=None, description="For an issued loan: paid, due, overdue (past the 15-day grace) or upcoming"
+    )
 
 
 class LoanSchedule(BaseModel):
     loan_id: int
     instalment_paisa: int
     total_interest_paisa: int
+    rows: list[ScheduleRow]
+
+
+
+class LoanPreviewRequest(BaseModel):
+    member_id: int = Field(gt=0)
+    principal_paisa: int = Field(gt=0)
+    term_months: Literal[6, 12, 18, 24]
+    start_on: Annotated[date, AfterValidator(_not_in_future)] = Field(default_factory=date.today)
+
+
+class LoanPreview(BaseModel):
+    eligible: bool
+    problems: list[str] = Field(description="Every bylaw rule this loan would break; empty if eligible")
+    savings_paisa: int
+    ceiling_paisa: int
+    ceiling_rule: str
+    annual_rate_bp: int
+    instalment_paisa: int
+    total_interest_paisa: int
+    first_due_on: date
     rows: list[ScheduleRow]

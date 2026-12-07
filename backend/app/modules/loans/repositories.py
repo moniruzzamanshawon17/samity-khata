@@ -1,14 +1,16 @@
 from __future__ import annotations
 
+import builtins
 from collections import defaultdict
 from collections.abc import Sequence
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.modules.loans.calculations import Payment
 from app.modules.loans.models import OPEN_STATUSES, Loan, LoanStatus
+from app.modules.members.models import Member
 from app.modules.transactions.models import Transaction, TransactionType
 
 
@@ -31,8 +33,11 @@ class LoanRepository:
         )
         return result.scalar_one_or_none()
 
-    async def open_loans(self) -> Sequence[Loan]:
-        result = await self.session.execute(select(Loan).where(Loan.status.in_(OPEN_STATUSES)))
+    async def open_loans(self, member_ids: Sequence[int] | None = None) -> Sequence[Loan]:
+        stmt = select(Loan).where(Loan.status.in_(OPEN_STATUSES))
+        if member_ids is not None:
+            stmt = stmt.where(Loan.member_id.in_(member_ids))
+        result = await self.session.execute(stmt)
         return result.scalars().all()
 
     async def list(
@@ -40,10 +45,13 @@ class LoanRepository:
         *,
         status: LoanStatus | None,
         member_id: int | None,
+        samity_id: int | None = None,
         offset: int,
         limit: int,
     ) -> tuple[Sequence[Loan], int]:
-        conditions = []
+        conditions: builtins.list[ColumnElement[bool]] = []
+        if samity_id is not None:
+            conditions.append(Loan.member_id.in_(select(Member.id).where(Member.samity_id == samity_id)))
         if status is not None:
             conditions.append(Loan.status == status)
         if member_id is not None:
@@ -55,7 +63,7 @@ class LoanRepository:
         )
         return result.scalars().all(), total or 0
 
-    async def payments(self, loan_ids: Sequence[int]) -> dict[int, list[Payment]]:
+    async def payments(self, loan_ids: Sequence[int]) -> dict[int, builtins.list[Payment]]:
         """Repayments per loan, leaving out any that were reversed."""
         if not loan_ids:
             return {}
@@ -70,9 +78,10 @@ class LoanRepository:
             )
             .order_by(Transaction.occurred_on, Transaction.id)
         )
-        by_loan: dict[int, list[Payment]] = defaultdict(list)
+        by_loan: dict[int, builtins.list[Payment]] = defaultdict(builtins.list)
         for loan_id, occurred_on, amount in result.all():
-            by_loan[loan_id].append(Payment(occurred_on, amount))
+            if loan_id is not None:  # the query filters on loan_id, so always true
+                by_loan[loan_id].append(Payment(occurred_on, amount))
         return dict(by_loan)
 
     async def commit(self) -> None:

@@ -1,12 +1,16 @@
+from typing import ClassVar
+
+
 class AppError(Exception):
     """Base class for every error the API returns on purpose."""
 
     status_code: int = 500
     default_detail: str = "Internal server error"
-    headers: dict[str, str] | None = None
+    headers: ClassVar[dict[str, str] | None] = None
 
-    def __init__(self, detail: str | None = None) -> None:
+    def __init__(self, detail: str | None = None, *, extra_headers: dict[str, str] | None = None) -> None:
         self.detail = detail or self.default_detail
+        self.extra_headers = extra_headers
         super().__init__(self.detail)
 
 
@@ -15,7 +19,7 @@ class UnauthorizedError(AppError):
 
     status_code = 401
     default_detail = "Invalid or expired token"
-    headers = {"WWW-Authenticate": "Bearer"}
+    headers: ClassVar[dict[str, str] | None] = {"WWW-Authenticate": "Bearer"}
 
 
 class ForbiddenError(AppError):
@@ -51,3 +55,10 @@ class ServiceUnavailableError(AppError):
 
     status_code = 503
     default_detail = "A required service is unavailable"
+
+
+class TooManyRequestsError(AppError):
+    """429: rate limit or plan quota reached."""
+
+    status_code = 429
+    default_detail = "Too many requests; try again later"

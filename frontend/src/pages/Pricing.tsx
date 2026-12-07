@@ -2,6 +2,8 @@ import { useEffect, type MouseEvent } from "react";
 import { Link } from "react-router-dom";
 import { Icon } from "../components/Icon";
 import logoUrl from "../assets/brand/samity-khata-logo.svg";
+import { homeFor, useAuth } from "../lib/auth";
+import { useI18n } from "../lib/i18n";
 import { PLAN_PRICES, SETUP_FEE } from "../lib/plans";
 
 /** Replace these placeholders with your real contact details. */
@@ -63,6 +65,18 @@ const FAQ = [
   { q: "What happens to our data if we stop?", a: "You can ask for a full export of your records." },
 ];
 
+/** Pricing is a public page, but a signed-in user should see a way back into the app, not "Sign in". */
+function AccountLink({ className }: { className?: string }) {
+  const { user } = useAuth();
+  const { t } = useI18n();
+  if (!user) return <Link to="/login" className={className}>{t("Sign in")}</Link>;
+  return (
+    <Link to={homeFor(user.role)} className={className}>
+      {user.role === "customer" ? t("Back to my account") : t("Back to dashboard")}
+    </Link>
+  );
+}
+
 export function Pricing() {
   // Arriving from another page with /pricing#contact: scroll to that section once it has rendered.
   useEffect(() => {
@@ -93,7 +107,7 @@ export function Pricing() {
             <img src={logoUrl} alt="Samity Khata" width={160} />
           </Link>
           <div className="lp-nav-right">
-            <Link to="/login" className="btn pri">Sign in</Link>
+            <AccountLink className="btn pri" />
           </div>
         </div>
       </header>
@@ -207,7 +221,7 @@ export function Pricing() {
             <img src={logoUrl} alt="Samity Khata" width={110} />
           </Link>
           <span>Digital khata for savings &amp; credit samitis in Bangladesh.</span>
-          <Link to="/login">Sign in</Link>
+          <AccountLink />
         </div>
       </footer>
     </div>

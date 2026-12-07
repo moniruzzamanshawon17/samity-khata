@@ -4,6 +4,7 @@ from typing import Annotated
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from app.core.schemas import PatchModel
+from app.modules.samities.models import SamityPlan
 
 SamityName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=150)]
 UnionName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
@@ -26,6 +27,7 @@ class SamityCreate(BaseModel):
     union: UnionName
     monthly_deposit_paisa: Paisa
     bylaw_document_id: int | None = None
+    plan: SamityPlan = SamityPlan.SAMITY
 
 
 class SamityUpdate(PatchModel):
@@ -35,6 +37,7 @@ class SamityUpdate(PatchModel):
     union: UnionName | None = None
     monthly_deposit_paisa: Paisa | None = None
     bylaw_document_id: int | None = None
+    plan: SamityPlan | None = Field(None, description="Billing plan; only the platform superadmin can change it")
 
 
 class SamityRead(BaseModel):
@@ -45,5 +48,6 @@ class SamityRead(BaseModel):
     union: str
     monthly_deposit_paisa: int
     bylaw_document_id: int | None
+    plan: SamityPlan
     created_at: datetime
     updated_at: datetime

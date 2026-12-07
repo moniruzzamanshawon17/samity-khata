@@ -20,9 +20,13 @@ export function Register() {
 
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (password.length < 8) return;
+    // Enter submits even while the button is disabled, so say why instead of doing nothing.
+    if (password.length < 8) {
+      setError(t("Use at least 8 characters for the password"));
+      return;
+    }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError("Enter a full email address, for example rahima@example.com");
+      setError(t("Enter a full email address, for example rahima@example.com"));
       return;
     }
     setBusy(true);
@@ -48,10 +52,10 @@ export function Register() {
       <div className="card" style={{ width: "100%", maxWidth: 960, display: "flex", flexWrap: "wrap", overflow: "hidden", borderRadius: 16 }}>
         <form onSubmit={submit} noValidate style={{ flex: "999 1 420px", padding: 40, display: "flex", flexDirection: "column", gap: 18 }}>
           <Link to="/login" style={{ fontSize: 14, textDecoration: "none" }}>
-            ← Back to sign in
+            ← {t("Back to sign in")}
           </Link>
           <div>
-            <h1 style={{ fontSize: 28, marginBottom: 6 }}>Create your member account</h1>
+            <h1 style={{ fontSize: 28, marginBottom: 6 }}>{t("Create your member account")}</h1>
             <p className="mut" style={{ margin: 0 }}>
               After you sign up, the secretary links this account to your member number so you can see your own savings and loan.
             </p>
@@ -76,13 +80,14 @@ export function Register() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               aria-describedby="p-hint"
+              aria-invalid={short}
             />
             <div id="p-hint" className={short ? "emsg" : "hint"}>
-              At least 8 characters.
+              {t("At least 8 characters.")}
             </div>
           </div>
           <button className="btn pri lg" type="submit" disabled={busy || !name.trim() || !email || password.length < 8}>
-            {busy ? "Creating…" : t("Create account")}
+            {busy ? t("Creating…") : t("Create account")}
           </button>
         </form>
         <div style={{ flex: "1 1 300px", background: "#e9f1ec", padding: "40px 32px", display: "flex", flexDirection: "column", gap: 20 }}>
