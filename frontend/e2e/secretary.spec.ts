@@ -47,3 +47,11 @@ test("the pricing page knows you are signed in", async ({ page }) => {
   await page.getByRole("link", { name: "Back to dashboard" }).first().click();
   await expect(page.getByText("Total savings")).toBeVisible();
 });
+
+test("the secretary can check waiting online payments", async ({ page }) => {
+  await signIn(page, "secretary@example.com");
+  await page.goto("/payments");
+  await expect(page.getByRole("heading", { name: "Online payments" })).toBeVisible();
+  await page.getByRole("button", { name: "Check waiting payments now" }).click();
+  await expect(page.getByText(/^Checked \d+:/)).toBeVisible();
+});

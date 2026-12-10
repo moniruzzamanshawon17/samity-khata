@@ -1,11 +1,11 @@
 import { Link } from "react-router-dom";
-import { Bar, Chip, ErrorState, Loading, PageHead, TxChip } from "../components/ui";
+import { Alert, Bar, Chip, ErrorState, Loading, PageHead, TxChip } from "../components/ui";
 import { api } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { memberMap } from "../lib/data";
 import { dateLabel, dateLocale, greeting, taka } from "../lib/format";
 import { useI18n } from "../lib/i18n";
-import type { DashboardSummary, Loan, Page } from "../lib/types";
+import type { DashboardSummary, Loan, Page, PaymentRow } from "../lib/types";
 import { useAsync } from "../lib/useAsync";
 
 /*
@@ -52,6 +52,8 @@ export function Dashboard() {
         <Link className="btn" to="/assistant">{t("Ask assistant")}</Link>
         <Link className="btn pri" to="/collect">+ {t("Record transaction")}</Link>
       </PageHead>
+
+      {(user!.role === "admin" || user!.role === "superadmin") && <RefundAlert />}
 
       <div className="kpis">
         <div className="card kpi">
@@ -205,5 +207,24 @@ export function Dashboard() {
         </div>
       </section>
     </>
+  );
+}
+
+/** Money a member paid online that could not be put on their loan must be refunded. */
+function RefundAlert() {
+  const { t } = useI18n();
+  const due = useAsync(
+    (signal) => api.get<Page<PaymentRow>>("/payments/intents", { status: "refund_due", size: 1 }, { signal }),
+    [],
+  );
+  const count = due.data?.total ?? 0;
+  if (!count) return null; // also quiet if the check itself failed: the Payments page shows errors
+  return (
+    <div className="mb">
+      <Alert kind="bad">
+        {t("{count} online payment(s) need a refund.", { count })}{" "}
+        <Link to="/payments?status=refund_due">{t("Open online payments")}</Link>
+      </Alert>
+    </div>
   );
 }

@@ -313,4 +313,32 @@ export const BN_EXTRA: Record<string, string> = {
   replace: "প্রতিস্থাপন",
   complete: "সম্পন্ন",
   members: "সদস্য",
+  // Online payments (admin) and refunds
+  "Online payments": "অনলাইন পরিশোধ",
+  "Instalments members paid with bKash, and any that need a refund.": "সদস্যরা বিকাশে যে কিস্তি দিয়েছেন, এবং যেগুলো ফেরত দিতে হবে।",
+  "Checking…": "যাচাই হচ্ছে…",
+  "Check waiting payments now": "অপেক্ষমাণ পরিশোধ এখনই যাচাই করুন",
+  "{count} payment(s) were taken from a member but could not be put on the loan. Refund them in the bKash merchant portal, then mark them refunded here.":
+    "{count}টি পরিশোধে সদস্যের টাকা কাটা হয়েছে কিন্তু ঋণে যোগ করা যায়নি। বিকাশ মার্চেন্ট পোর্টাল থেকে ফেরত দিন, তারপর এখানে ফেরত দেওয়া হয়েছে চিহ্নিত করুন।",
+  "Show them": "দেখান",
+  "Checked {checked}: {completed} paid, {expired} expired, {refund} need a refund, {waiting} still waiting.":
+    "{checked}টি যাচাই হয়েছে: {completed}টি পরিশোধিত, {expired}টির মেয়াদ শেষ, {refund}টি ফেরত দিতে হবে, {waiting}টি এখনো অপেক্ষমাণ।",
+  "bKash did not answer for {n}; they will be checked again.": "{n}টির জন্য বিকাশ উত্তর দেয়নি; আবার যাচাই করা হবে।",
+  "No online payments yet.": "এখনো কোনো অনলাইন পরিশোধ নেই।",
+  "bKash TrxID": "বিকাশ TrxID",
+  "Mark refunded": "ফেরত দেওয়া হয়েছে",
+  "First refund {amount} to {name} in the bKash merchant portal (TrxID {trx}). Then note the refund here.":
+    "আগে বিকাশ মার্চেন্ট পোর্টাল থেকে {name}-কে {amount} ফেরত দিন (TrxID {trx})। তারপর এখানে ফেরতের তথ্য লিখুন।",
+  "Refund note": "ফেরতের নোট",
+  "For example the bKash refund TrxID and the date.": "যেমন বিকাশ ফেরতের TrxID ও তারিখ।",
+  "bKash took the money but we could not put it on your loan. Your samity secretary will refund it; you do not need to do anything.":
+    "বিকাশ টাকা কেটেছে কিন্তু আমরা তা আপনার ঋণে যোগ করতে পারিনি। সমিতির সম্পাদক টাকা ফেরত দেবেন; আপনাকে কিছু করতে হবে না।",
+  "{count} online payment(s) need a refund.": "{count}টি অনলাইন পরিশোধ ফেরত দিতে হবে।",
+  "Open online payments": "অনলাইন পরিশোধ খুলুন",
+  Waiting: "অপেক্ষমাণ",
+  Failed: "ব্যর্থ",
+  Cancelled: "বাতিল",
+  Expired: "মেয়াদ শেষ",
+  "Refund due": "ফেরত বাকি",
+  Refunded: "ফেরত দেওয়া হয়েছে",
 };

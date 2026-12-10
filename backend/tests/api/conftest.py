@@ -233,3 +233,27 @@ async def pay_all_deposits(client, users, member: dict) -> int:
     )
     assert r.status_code == 201, r.text
     return amount
+
+
+# A second samity (another paying customer of the platform), for isolation tests.
+@pytest.fixture
+async def padma(client, users) -> dict:
+    r = await client.post(
+        "/samities",
+        json={"name": "Padma Samity", "union": "Charghat", "monthly_deposit_paisa": 50000},
+        headers=users.superadmin,
+    )
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+@pytest.fixture
+async def padma_admin(client, padma) -> dict:
+    async with SessionLocal() as session:
+        session.add(
+            User(name="Padma Secretary", email="padma@example.com", password_hash=PASSWORD_HASH,
+                 role="admin", samity_id=padma["id"])
+        )
+        await session.commit()
+    r = await client.post("/auth/login", json={"email": "padma@example.com", "password": PASSWORD})
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}

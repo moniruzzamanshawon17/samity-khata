@@ -1,14 +1,24 @@
+from dataclasses import asdict
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, status
 from fastapi.responses import RedirectResponse
 
 from app.core.config import get_settings
+from app.core.schemas import Page
 from app.db.session import SessionDep
 from app.integrations.payments import PaymentProvider, get_payment_provider
-from app.modules.auth.dependencies import CurrentUser
+from app.modules.auth.dependencies import AdminUser, CurrentUser
+from app.modules.auth.scope import narrow
 from app.modules.payments.models import PaymentIntent, PaymentStatus
-from app.modules.payments.schemas import PaymentIntentCreate, PaymentIntentRead, PaymentIntentStarted
+from app.modules.payments.schemas import (
+    PaymentIntentAdminRead,
+    PaymentIntentCreate,
+    PaymentIntentRead,
+    PaymentIntentStarted,
+    ReconcileSummary,
+    RefundRecord,
+)
 from app.modules.payments.services import PaymentService
 
 router = APIRouter(prefix="/payments", tags=["payments"])
@@ -26,6 +36,37 @@ async def start_payment(
 ) -> PaymentIntentStarted:
     """Start paying a loan instalment with bKash. Open `redirect_url` to approve it."""
     return await PaymentService(session, provider).start(user, data)
+
+
+@router.get("/intents", response_model=Page[PaymentIntentAdminRead])
+async def list_payments(
+    actor: AdminUser,
+    session: SessionDep,
+    provider: Provider,
+    status_: PaymentStatus | None = Query(None, alias="status"),
+    page: int = Query(1, ge=1),
+    size: int = Query(50, ge=1, le=200),
+) -> Page[PaymentIntentAdminRead]:
+    """Online payments in your samity, newest first. `status=refund_due` lists
+    money that was taken but could not be recorded and must be refunded."""
+    return await PaymentService(session, provider).list_intents(actor, status_, page, size)
+
+
+@router.post("/intents/{intent_id}/refund", response_model=PaymentIntentAdminRead,
+             responses={422: {"description": "Not waiting for a refund"}})
+async def mark_refunded(
+    intent_id: int, data: RefundRecord, actor: AdminUser, session: SessionDep, provider: Provider
+) -> PaymentIntent:
+    """Record that a refund_due payment was refunded (in the bKash merchant portal)."""
+    return await PaymentService(session, provider).mark_refunded(actor, intent_id, data)
+
+
+@router.post("/reconcile", response_model=ReconcileSummary)
+async def reconcile_payments(actor: AdminUser, session: SessionDep, provider: Provider) -> ReconcileSummary:
+    """Check now with the provider on this samity's pending payments (the
+    scheduled job does this for every samity)."""
+    result = await PaymentService(session, provider).reconcile(samity_id=narrow(actor, None))
+    return ReconcileSummary(**asdict(result))
 
 
 @router.get("/intents/{intent_id}", response_model=PaymentIntentRead)

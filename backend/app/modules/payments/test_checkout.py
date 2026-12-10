@@ -9,6 +9,7 @@ labelled as a test and returns 404 unless the fake provider is selected.
 import re
 from html import escape
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Form, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -152,4 +153,13 @@ def _page(payment_id: str, payment: FakePayment, step: Step, *, wallet: str = ""
     </form>
   </div>
 </div></body></html>"""
-    return HTMLResponse(html, headers={"Cache-Control": "no-store"})
+    settings = get_settings()
+    # Inline CSS only, no scripts; the form may post here and redirect on to the app.
+    csp = ("default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'; "
+           f"form-action 'self' {_origin(settings.API_PUBLIC_URL)} {_origin(settings.FRONTEND_URL)}")
+    return HTMLResponse(html, headers={"Cache-Control": "no-store", "Content-Security-Policy": csp})
+
+
+def _origin(url: str) -> str:
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"

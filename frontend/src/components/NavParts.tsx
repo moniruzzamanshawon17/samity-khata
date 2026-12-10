@@ -51,6 +51,7 @@ export function pageMeta(path: string): PageMeta {
   if (p === "/settings") return { title: "Settings" };
   if (p === "/reports") return { title: "Reports" };
   if (p === "/users") return { title: "Users" };
+  if (p === "/payments") return { title: "Online payments" };
   if (p === "/audit") return { title: "Audit log" };
   if (p === "/me") return { title: "Home" };
   if (p === "/me/loan") return { title: "My loan" };

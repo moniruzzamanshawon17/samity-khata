@@ -302,8 +302,26 @@ export interface PaymentIntent {
   amount_paisa: number;
   provider: string;
   provider_trx_id: string | null;
-  status: "pending" | "completed" | "failed" | "cancelled";
+  status: PaymentStatus;
   transaction_id: number | null;
   created_at: string;
   completed_at: string | null;
+  note: string | null;
+}
+
+export type PaymentStatus = "pending" | "completed" | "failed" | "cancelled" | "expired" | "refund_due" | "refunded";
+
+export interface PaymentRow extends PaymentIntent {
+  member_name: string | null;
+  member_no: string | null;
+  refunded_at: string | null;
+}
+
+export interface ReconcileSummary {
+  checked: number;
+  completed: number;
+  expired: number;
+  refund_due: number;
+  still_pending: number;
+  errors: number;
 }

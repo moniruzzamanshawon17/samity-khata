@@ -17,7 +17,7 @@ from decimal import Decimal
 
 import httpx
 
-from app.integrations.payments.base import CreatedPayment, PaymentError, VerifiedPayment
+from app.integrations.payments.base import CreatedPayment, PaymentError, PaymentState, VerifiedPayment
 
 SANDBOX_URL = "https://tokenized.sandbox.bka.sh"
 API = "/v2/tokenized-checkout"
@@ -95,3 +95,16 @@ class BkashProvider:
         amount = round(Decimal(str(data.get("amount") or "0")) * 100)
         trx = data.get("trxId") or data.get("trxID")
         return VerifiedPayment(completed=completed, amount_paisa=int(amount), trx_id=str(trx) if trx else None)
+
+    async def query(self, provider_payment_id: str) -> PaymentState:
+        """bKash's documented fallback when execute times out. transactionStatus is
+        "Completed" once executed, otherwise "Initiated"; verificationStatus
+        "Complete" means the member got through the wallet/OTP/PIN steps."""
+        data = await self._post("/query/payment", {"paymentId": provider_payment_id})
+        amount = round(Decimal(str(data.get("amount") or "0")) * 100)
+        trx = data.get("trxId") or data.get("trxID")
+        if data.get("transactionStatus") == "Completed":
+            return PaymentState("completed", amount, str(trx) if trx else None)
+        if data.get("verificationStatus") == "Complete":
+            return PaymentState("approved", amount)
+        return PaymentState("pending", amount)

@@ -89,9 +89,11 @@ bylaw, and lets each member see their own account.
   `Idempotency-Key`, so a double tap or a retry can never record the money twice.
 - **Paperwork and payments.** Monthly khata and member statements in Excel, printable Bangla
   statements, Excel import of an existing register (with a dry run), Bangla SMS reminders for
-  due and overdue instalments, and instalment payment with bKash.
+  due and overdue instalments, and instalment payment with bKash (a reconcile job settles
+  payments that never came back; an *Online payments* page tracks refunds).
 - **Audit trail and operations.** Who changed what (before/after) for every non-ledger edit, JSON
-  logs with a request id on every line, `/health/ready`, backups and a runbook.
+  logs with a request id on every line, `/health/ready`, security headers (CSP, HSTS,
+  frame and sniffing protection), backups and a runbook.
 
 ## Business model
 
@@ -455,19 +457,7 @@ Two transports:
 - **stdio:** from `backend/`, run `uv run python -m app.mcp`. It acts as the user in `MCP_USER_EMAIL`.
 
 To try the HTTP server, run `npx @modelcontextprotocol/inspector` and connect to the URL above
-with the bearer header. To use stdio from Claude Desktop, add this to `claude_desktop_config.json`:
-
-```json
-{
-  "mcpServers": {
-    "samity-khata": {
-      "command": "uv",
-      "args": ["--directory", "/path/to/samity-khata/backend", "run", "python", "-m", "app.mcp"],
-      "env": { "MCP_USER_EMAIL": "secretary@example.com" }
-    }
-  }
-}
-```
+with the bearer header.
 
 ## Frontend
 
@@ -579,8 +569,10 @@ The live Swagger UI is then at `https://<your-service>.onrender.com/docs`.
 - **bKash is not verified live.** The tokenized-checkout client follows bKash's documented flow,
   (v2 API, cached grant token) but needs merchant sandbox credentials from bKash to test. The demo
   uses `PAYMENT_PROVIDER=fake`: a clearly labelled test checkout page (wallet `01712345678`, code
-  `123456`, PIN `12121`; wallet `01700000000` fails, Cancel cancels). Nagad would be a second
-  `PaymentProvider`.
+  `123456`, PIN `12121`; wallet `01700000000` fails, Cancel cancels). Payments that never come
+  back are settled by `scripts/reconcile_payments.py` (bKash "query payment"); money that can't go
+  on the loan is flagged *refund due*, but the refund itself is done by hand in the bKash merchant
+  portal (no refund API call yet). Nagad would be a second `PaymentProvider`.
 - **Rate limits are per instance** (in memory). With more than one API instance, move the counters
   to Redis (`app/core/ratelimit.py`).
 - **SMS uses a generic HTTP gateway**; field names may need adjusting for a specific Bangladeshi

@@ -29,3 +29,23 @@ class PaymentIntentRead(BaseModel):
     transaction_id: int | None
     created_at: datetime
     completed_at: datetime | None
+    note: str | None = None
+
+
+class PaymentIntentAdminRead(PaymentIntentRead):
+    member_name: str | None = None
+    member_no: str | None = None
+    refunded_at: datetime | None = None
+
+
+class RefundRecord(BaseModel):
+    note: str = Field(min_length=3, max_length=500, description="e.g. the bKash refund transaction ID")
+
+
+class ReconcileSummary(BaseModel):
+    checked: int
+    completed: int
+    expired: int
+    refund_due: int
+    still_pending: int
+    errors: int

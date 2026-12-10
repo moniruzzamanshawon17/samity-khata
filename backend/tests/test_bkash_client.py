@@ -8,6 +8,13 @@ import pytest
 from app.integrations.payments import bkash
 from app.integrations.payments.bkash import BkashProvider
 
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
 
 @pytest.fixture
 def fake_bkash(monkeypatch):

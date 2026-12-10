@@ -33,6 +33,7 @@ const Assistant = page(() => import("./pages/Assistant"), "Assistant");
 const Settings = page(() => import("./pages/Settings"), "Settings");
 const Users = page(() => import("./pages/Users"), "Users");
 const Audit = page(() => import("./pages/Audit"), "Audit");
+const Payments = page(() => import("./pages/Payments"), "Payments");
 const Reports = page(() => import("./pages/Reports"), "Reports");
 const PortalHome = page(() => import("./pages/portal/PortalHome"), "PortalHome");
 const PortalLoan = page(() => import("./pages/portal/PortalLoan"), "PortalLoan");
@@ -113,6 +114,7 @@ export function App() {
         <Route path="assistant" element={screen(<Assistant />)} />
         <Route path="reports" element={admin(<Reports />)} />
         <Route path="users" element={admin(<Users />)} />
+        <Route path="payments" element={admin(<Payments />)} />
         <Route path="audit" element={admin(<Audit />)} />
         <Route path="settings" element={admin(<Settings />)} />
       </Route>

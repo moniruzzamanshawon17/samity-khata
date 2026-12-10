@@ -7,6 +7,7 @@ from sqlalchemy import text
 from app.core.config import Settings, get_settings
 from app.core.exceptions import register_error_handlers
 from app.core.logging import add_request_context, configure_logging, init_sentry
+from app.core.security_headers import add_security_headers
 from app.db.session import SessionDep
 from app.modules.audit.controllers import router as audit_router
 from app.modules.auth.controllers import router as auth_router
@@ -34,6 +35,8 @@ init_sentry(settings.SENTRY_DSN, settings.APP_ENV)
 
 app = FastAPI(title=settings.APP_NAME)
 add_request_context(app)
+# HSTS only where cookies are Secure, i.e. HTTPS deployments (not local http dev).
+add_security_headers(app, hsts=settings.COOKIE_SECURE)
 
 if settings.cors_origins:
     # Only listed origins may call the API from a browser, with the refresh cookie.

@@ -1,20 +1,29 @@
 import logging
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.exceptions import AppError, NotFoundError, ServiceUnavailableError, UnprocessableError
-from app.integrations.payments import PaymentError, PaymentProvider
+from app.core.schemas import Page
+from app.integrations.payments import PaymentError, PaymentProvider, PaymentState
 from app.modules.audit.services import audit
 from app.modules.auth.models import User
+from app.modules.auth.scope import ensure_in_scope, narrow
 from app.modules.loans.models import OPEN_STATUSES
 from app.modules.loans.repositories import LoanRepository
 from app.modules.loans.services import LoanService, position_of
+from app.modules.members.models import Member
 from app.modules.members.repositories import MemberRepository
 from app.modules.payments.models import PaymentIntent, PaymentStatus
-from app.modules.payments.schemas import PaymentIntentCreate, PaymentIntentStarted
+from app.modules.payments.schemas import (
+    PaymentIntentAdminRead,
+    PaymentIntentCreate,
+    PaymentIntentStarted,
+    RefundRecord,
+)
 from app.modules.samities.repositories import SamityRepository
 from app.modules.transactions.models import TransactionType
 from app.modules.transactions.repositories import TransactionRepository
@@ -22,6 +31,16 @@ from app.modules.transactions.schemas import NewTransactionType, TransactionCrea
 from app.modules.transactions.services import TransactionService
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ReconcileResult:
+    checked: int = 0
+    completed: int = 0
+    expired: int = 0
+    refund_due: int = 0
+    still_pending: int = 0
+    errors: int = 0
 
 
 class PaymentService:
@@ -72,7 +91,7 @@ class PaymentService:
         if intent is None:
             raise NotFoundError("Payment not found")
         if intent.status != PaymentStatus.PENDING:
-            return intent  # already handled (a refresh, or bKash calling twice)
+            return intent  # already handled (a refresh, bKash calling twice, or the reconcile job)
         if status != "success" or not payment_id or payment_id != intent.provider_payment_id:
             intent.status = PaymentStatus.CANCELLED if status == "cancel" else PaymentStatus.FAILED
             await self.session.commit()
@@ -81,13 +100,24 @@ class PaymentService:
         try:
             verified = await self.provider.execute(payment_id)
         except PaymentError as exc:
+            # Left pending: scripts/reconcile_payments.py asks the provider later.
             logger.warning("Payment execute failed for intent %s: %s", intent.id, exc)
             raise ServiceUnavailableError("Could not confirm the payment; it will show once confirmed") from None
-        if not verified.completed or verified.amount_paisa != intent.amount_paisa:
-            logger.warning("Payment %s not completed or amount mismatch: %s", intent.id, verified)
-            intent.status = PaymentStatus.FAILED
+        return await self._settle(intent, verified.completed, verified.amount_paisa, verified.trx_id)
+
+    async def _settle(self, intent: PaymentIntent, completed: bool, paid_paisa: int, trx_id: str | None
+                      ) -> PaymentIntent:
+        """The provider has answered: record the repayment, or say why not."""
+        if not completed:
+            intent.status = PaymentStatus.FAILED  # nothing was taken
             await self.session.commit()
             return intent
+        if paid_paisa != intent.amount_paisa:
+            # Money moved, but not the amount we asked for. Don't guess: refund it.
+            logger.error("Payment %s amount mismatch: paid %s, expected %s", intent.id, paid_paisa,
+                         intent.amount_paisa)
+            return await self._refund_due(intent.id, trx_id,
+                                          f"Provider took {paid_paisa} paisa, expected {intent.amount_paisa}")
 
         intent_id_, created_by = intent.id, intent.created_by
         payer = await self.session.get(User, created_by)
@@ -105,26 +135,134 @@ class PaymentService:
             )
         except AppError as exc:
             # Money was taken but the bylaw refused it (e.g. the loan was closed
-            # in the office meanwhile). Keep it visible for the secretary to refund.
+            # in the office meanwhile). The secretary refunds it from the Payments page.
             logger.error("Paid intent %s could not be recorded: %s", intent_id_, exc.detail)
-            intent = await self._reload(intent_id_)
-            intent.status = PaymentStatus.FAILED
-            intent.provider_trx_id = verified.trx_id
-            await self.session.commit()
-            return intent
+            return await self._refund_due(intent_id_, trx_id, f"Paid but not recorded: {exc.detail}")
 
         intent = await self._reload(intent_id_)
         intent.status = PaymentStatus.COMPLETED
-        intent.provider_trx_id = verified.trx_id
+        intent.provider_trx_id = trx_id
         intent.transaction_id = tx.id
         intent.completed_at = datetime.now(UTC)
         member = await MemberRepository(self.session).get(intent.member_id)
         audit(self.session, actor_id=created_by, samity_id=member.samity_id if member else None, entity="payment",
               entity_id=intent.id, action="complete",
-              after={"amount_paisa": intent.amount_paisa, "trx_id": verified.trx_id, "transaction_id": tx.id,
+              after={"amount_paisa": intent.amount_paisa, "trx_id": trx_id, "transaction_id": tx.id,
                      "type": TransactionType.REPAYMENT.value})
         await self.session.commit()
         return intent
+
+    async def _refund_due(self, intent_id: int, trx_id: str | None, why: str) -> PaymentIntent:
+        await self.session.rollback()  # drop anything half-done by the failed recording
+        intent = await self._reload(intent_id)
+        intent.status = PaymentStatus.REFUND_DUE
+        intent.provider_trx_id = trx_id
+        intent.note = why
+        member = await MemberRepository(self.session).get(intent.member_id)
+        audit(self.session, actor_id=None, samity_id=member.samity_id if member else None, entity="payment",
+              entity_id=intent.id, action="refund_due", after={"trx_id": trx_id, "note": why})
+        await self.session.commit()
+        return intent
+
+    async def reconcile(self, *, samity_id: int | None = None, now: datetime | None = None,
+                        settle_after: timedelta = timedelta(minutes=2)) -> ReconcileResult:
+        """Ask the provider about payments still pending: the member approved but
+        their browser never came back, or our execute call timed out. Run every
+        few minutes (scripts/reconcile_payments.py). Safe to run while callbacks
+        arrive: each intent is locked, and recording is idempotent."""
+        now = now or datetime.now(UTC)
+        expire_before = now - timedelta(minutes=get_settings().PAYMENT_EXPIRE_MINUTES)
+        query = select(PaymentIntent.id).where(
+            PaymentIntent.status == PaymentStatus.PENDING,
+            PaymentIntent.provider == self.provider.name,
+            PaymentIntent.created_at < now - settle_after,  # give the normal callback a chance first
+        )
+        if samity_id is not None:
+            query = query.join(Member, Member.id == PaymentIntent.member_id).where(Member.samity_id == samity_id)
+        ids = list((await self.session.scalars(query.order_by(PaymentIntent.id))).all())
+        await self.session.rollback()
+
+        result = ReconcileResult()
+        for intent_id in ids:
+            intent = (
+                await self.session.execute(
+                    select(PaymentIntent).where(PaymentIntent.id == intent_id,
+                                                PaymentIntent.status == PaymentStatus.PENDING)
+                    .with_for_update(skip_locked=True)  # a callback is handling it right now
+                )
+            ).scalar_one_or_none()
+            if intent is None:
+                await self.session.rollback()
+                continue
+            result.checked += 1
+            try:
+                state = (await self.provider.query(intent.provider_payment_id)
+                         if intent.provider_payment_id else PaymentState("pending"))
+                if state.state == "approved":
+                    verified = await self.provider.execute(intent.provider_payment_id or "")
+                    state = PaymentState("completed" if verified.completed else "pending",
+                                         verified.amount_paisa, verified.trx_id)
+            except PaymentError as exc:
+                logger.warning("Reconcile: provider error for intent %s: %s", intent_id, exc)
+                result.errors += 1
+                await self.session.rollback()
+                continue
+
+            if state.state == "completed":
+                settled = await self._settle(intent, True, state.amount_paisa, state.trx_id)
+                if settled.status == PaymentStatus.COMPLETED:
+                    result.completed += 1
+                else:
+                    result.refund_due += 1
+            elif intent.created_at < expire_before:
+                intent.status = PaymentStatus.EXPIRED
+                await self.session.commit()
+                result.expired += 1
+            else:
+                await self.session.rollback()
+                result.still_pending += 1
+        return result
+
+    async def list_intents(self, actor: User, status: str | None, page: int, size: int) -> Page[PaymentIntentAdminRead]:
+        """Online payments in the actor's samity, newest first."""
+        conditions = []
+        if (samity_id := narrow(actor, None)) is not None:
+            conditions.append(Member.samity_id == samity_id)
+        if status:
+            conditions.append(PaymentIntent.status == status)
+        base = select(PaymentIntent, Member).join(Member, Member.id == PaymentIntent.member_id).where(*conditions)
+        total = await self.session.scalar(select(func.count()).select_from(base.subquery()))
+        rows = await self.session.execute(
+            base.order_by(PaymentIntent.id.desc()).offset((page - 1) * size).limit(size)
+        )
+        items = [
+            PaymentIntentAdminRead.model_validate(intent).model_copy(
+                update={"member_name": member.name, "member_no": member.member_no}
+            )
+            for intent, member in rows.all()
+        ]
+        return Page(items=items, total=total or 0, page=page, size=size)
+
+    async def mark_refunded(self, actor: User, intent_id: int, data: RefundRecord) -> PaymentIntent:
+        """The secretary refunded a refund_due payment (in the bKash merchant portal)."""
+        intent = (
+            await self.session.execute(select(PaymentIntent).where(PaymentIntent.id == intent_id).with_for_update())
+        ).scalar_one_or_none()
+        member = await MemberRepository(self.session).get(intent.member_id) if intent else None
+        if intent is None or member is None:
+            raise NotFoundError("Payment not found")
+        ensure_in_scope(actor, member.samity_id, "Payment")
+        if intent.status != PaymentStatus.REFUND_DUE:
+            raise UnprocessableError("Only a payment waiting for a refund can be marked refunded")
+        before = {"status": intent.status, "note": intent.note}
+        intent.status = PaymentStatus.REFUNDED
+        intent.refunded_by = actor.id
+        intent.refunded_at = datetime.now(UTC)
+        intent.note = f"{intent.note or ''}\nRefunded: {data.note}".strip()
+        audit(self.session, actor_id=actor.id, samity_id=member.samity_id, entity="payment", entity_id=intent.id,
+              action="refund", before=before, after={"status": intent.status, "note": data.note})
+        await self.session.commit()
+        return await self._reload(intent_id)
 
     async def _reload(self, intent_id: int) -> PaymentIntent:
         """Fetch the intent again: recording the repayment committed (or rolled

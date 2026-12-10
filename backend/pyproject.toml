@@ -52,3 +52,9 @@ plugins = ["pydantic.mypy"]
 ignore_missing_imports = true
 check_untyped_defs = true
 warn_unused_ignores = true
+
+[tool.coverage.run]
+# SQLAlchemy's async engine runs our code inside greenlets; without this,
+# coverage misses most service code and under-reports.
+concurrency = ["greenlet", "thread"]
+source = ["app"]

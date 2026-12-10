@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
-from app.integrations.payments.base import CreatedPayment, VerifiedPayment
+from app.integrations.payments.base import CreatedPayment, PaymentState, VerifiedPayment
 
 # Test values shown on the checkout page.
 TEST_OTP = "123456"
@@ -28,6 +28,7 @@ class FakePayment:
     approved: bool = False
     pin_tries: int = 0
     wallet: str | None = None
+    trx_id: str | None = None  # set once executed
 
 
 # In memory: a restart forgets pending test payments (they then fail safely).
@@ -58,8 +59,15 @@ class FakePaymentProvider:
 
     async def execute(self, provider_payment_id: str) -> VerifiedPayment:
         payment = _payments.get(provider_payment_id)
-        if payment is None or not payment.approved:
-            return VerifiedPayment(completed=False, amount_paisa=0, trx_id=None)
-        del _payments[provider_payment_id]  # execute once, like bKash
-        return VerifiedPayment(completed=True, amount_paisa=payment.amount_paisa,
-                               trx_id=f"TRX{uuid.uuid4().hex[:10].upper()}")
+        if payment is None or not payment.approved or payment.trx_id:
+            return VerifiedPayment(completed=False, amount_paisa=0, trx_id=None)  # bKash also refuses a re-execute
+        payment.trx_id = f"TRX{uuid.uuid4().hex[:10].upper()}"
+        return VerifiedPayment(completed=True, amount_paisa=payment.amount_paisa, trx_id=payment.trx_id)
+
+    async def query(self, provider_payment_id: str) -> PaymentState:
+        payment = _payments.get(provider_payment_id)
+        if payment is None:
+            return PaymentState("pending")
+        if payment.trx_id:
+            return PaymentState("completed", payment.amount_paisa, payment.trx_id)
+        return PaymentState("approved" if payment.approved else "pending", payment.amount_paisa)

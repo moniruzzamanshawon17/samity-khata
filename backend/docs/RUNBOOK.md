@@ -25,6 +25,17 @@ instance that lost its database is taken out of rotation.
    from another origin (not needed with the `/api` rewrite).
 3. Health check path: `/health/ready`.
 4. Migrations run on every start (`alembic upgrade head` is a no-op when current).
+5. Cron Jobs (same image and environment as the web service):
+   | Command | Schedule | Why |
+   |---|---|---|
+   | `python -m scripts.reconcile_payments` | every 5 minutes (`*/5 * * * *`) | settles bKash payments whose browser never came back; marks unapproved ones expired |
+   | `python -m scripts.send_reminders` | daily 09:00 Asia/Dhaka (`0 3 * * *` UTC) | SMS for instalments due soon or overdue |
+6. Frontend static site: add response headers `X-Frame-Options: DENY`,
+   `Strict-Transport-Security: max-age=63072000; includeSubDomains`,
+   `X-Content-Type-Options: nosniff` and `Referrer-Policy: strict-origin-when-cross-origin`.
+   The build already carries a Content-Security-Policy `<meta>` tag
+   (`vite.config.ts`), but a meta tag can't set `frame-ancestors` or HSTS.
+   The API sets all of these itself (`app/core/security_headers.py`).
 
 ### A VPS
 ```bash
@@ -94,3 +105,13 @@ Production logs are one JSON object per line (`APP_ENV != development`), with
 `time`, `level`, `logger`, `message`, `request_id`, `user_id`, and for each
 request `method`, `path`, `status`, `duration_ms`. Set `SENTRY_DSN` to also
 send unhandled errors to Sentry (no personal data is sent).
+
+## Online payments that need attention
+- **Refund due** (red alert on the dashboard; *Online payments* page): bKash
+  took the money but it could not go on the loan (loan closed meanwhile, or a
+  different amount came back). Refund it in the bKash merchant portal, then
+  *Mark refunded* with the refund TrxID. Both steps are in the audit log.
+- **Waiting** for more than a few minutes: the reconcile cron asks bKash
+  ("query payment"). Approved but never executed -> executed and recorded;
+  never approved for `PAYMENT_EXPIRE_MINUTES` (30) -> expired, nothing taken.
+  *Check waiting payments now* on the same page runs it for one samity.

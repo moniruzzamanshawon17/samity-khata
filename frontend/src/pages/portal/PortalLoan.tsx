@@ -47,7 +47,9 @@ export function PortalLoan() {
                 ? t("Payment received. Thank you! It is now on your loan.")
                 : result === "cancelled"
                   ? t("Payment cancelled. Nothing was taken from your account.")
-                  : t("The payment did not go through. If money was taken, contact your samity secretary.")}{" "}
+                  : result === "refund_due"
+                    ? t("bKash took the money but we could not put it on your loan. Your samity secretary will refund it; you do not need to do anything.")
+                    : t("The payment did not go through. If money was taken, contact your samity secretary.")}{" "}
               <button type="button" className="quick" onClick={() => setParams({}, { replace: true })}>{t("OK")}</button>
             </Alert>
           </div>

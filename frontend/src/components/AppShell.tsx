@@ -29,6 +29,7 @@ const NAV: NavItem[] = [
   { to: "/reports", label: "Reports", icon: "book", roles: ["admin"] },
   { to: "/bylaws", label: "Bylaws", icon: "book", roles: ["admin", "staff"] },
   { to: "/assistant", label: "Assistant", icon: "chat", roles: ["admin", "staff"] },
+  { to: "/payments", label: "Online payments", icon: "check", roles: ["admin"] },
   { to: "/users", label: "Users", icon: "users", roles: ["admin"] },
   { to: "/audit", label: "Audit log", icon: "list", roles: ["admin"] },
   { to: "/settings", label: "Settings", icon: "settings", roles: ["admin"] },

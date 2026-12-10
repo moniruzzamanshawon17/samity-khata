@@ -9,33 +9,9 @@ import pytest
 
 from app.db.session import SessionLocal
 from app.integrations.llm.base import ToolCall
-from app.modules.auth.models import User
 from app.modules.auth.repositories import UserRepository
 from app.modules.chat.tools import ChatTools
-from tests.api.conftest import PASSWORD, PASSWORD_HASH, make_member, pay_all_deposits
-
-
-@pytest.fixture
-async def padma(client, users) -> dict:
-    r = await client.post(
-        "/samities",
-        json={"name": "Padma Samity", "union": "Charghat", "monthly_deposit_paisa": 50000},
-        headers=users.superadmin,
-    )
-    assert r.status_code == 201, r.text
-    return r.json()
-
-
-@pytest.fixture
-async def padma_admin(client, padma) -> dict:
-    async with SessionLocal() as session:
-        session.add(
-            User(name="Padma Secretary", email="padma@example.com", password_hash=PASSWORD_HASH,
-                 role="admin", samity_id=padma["id"])
-        )
-        await session.commit()
-    r = await client.post("/auth/login", json={"email": "padma@example.com", "password": PASSWORD})
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+from tests.api.conftest import make_member, pay_all_deposits
 
 
 @pytest.fixture

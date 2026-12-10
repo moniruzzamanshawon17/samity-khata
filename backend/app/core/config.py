@@ -63,6 +63,9 @@ class Settings(BaseSettings):
     # Online instalment payments. "fake" opens a test checkout page (wallet, OTP,
     # PIN; no real money) for dev and demos; "bkash" needs merchant credentials.
     PAYMENT_PROVIDER: Literal["fake", "bkash"] = "fake"
+    # A payment nobody approved within this many minutes is marked expired by
+    # scripts/reconcile_payments.py (nothing was taken from the member).
+    PAYMENT_EXPIRE_MINUTES: int = Field(30, ge=5)
     # Public URL of this API, for the provider's redirect back to /payments/callback.
     API_PUBLIC_URL: str = "http://localhost:8002"
     BKASH_BASE_URL: str = "https://tokenized.sandbox.bka.sh"
